@@ -68,7 +68,7 @@ classification_reply_id, verification_head_sha
 - 自分の未 Resolve の先頭コメントのうち本文が `**Blocker**: ` で始まるものと、`records` の `root_comment_id` の集合が一致する。ラウンド開始前に Resolve 済みの Blocker は含めない。
 - `records` に重複がなく、スレッドとレビュアーが `snapshot` の対象と一致し、分類返信 ID が正の整数で、`verification_head_sha` が `gate` の評価対象 head と一致する。
 
-元の Blocker がない場合だけ空の `records` が正当である。元の Blocker がない場合とは、自分の未 Resolve の先頭コメントに `**Blocker**: ` で始まるものがない場合と、インライン指摘を投稿せず `snapshot.threads` が 0 件（スレッド 0 件）の場合の両方を指す。元の Blocker のラベルや対象を一意に確認できない場合、分類が `Unknown` の場合、返信が未確認の場合（投稿失敗・停止、または既存返信を検証できない場合）は、LGTM の判定を止めて理由を報告する。元の Blocker の `Partial` / `Unresolved` は `records` に含めて `blocked` とし、判断できない重要な事項は `full_review.important_unknowns` に反映して LGTM を止める。任意指摘でも今回の対象範囲の不具合や必須条件違反が確認された場合は、元のラベルに関係なく最新 head のレビューで Blocker として評価する。ラベルの妥当性や最新 head のレビュー範囲は判定スクリプトでは判断しない。
+元の Blocker がない場合だけ空の `records` が正当である。元の Blocker がない場合とは、自分の未 Resolve の先頭コメントに `**Blocker**: ` で始まるものがない場合と、インライン指摘を投稿せず `snapshot.threads` が 0 件（スレッド 0 件）の場合の両方を指す。元の Blocker のラベルや対象を一意に確認できない場合、分類が `Unknown` の場合、返信が未確認の場合（投稿失敗・停止、または既存返信を検証できない場合）は、LGTM の判定を止めて理由を報告する。元の Blocker の `Partial` / `Unresolved` は `records` に含めて `blocked` とし、判断できない重要な事項は `full_review.important_unknowns` に反映して LGTM を止める。任意指摘でも今回のスコープ内の不具合や必須条件違反が確認された場合は、元のラベルに関係なく最新 head のレビューで Blocker として評価する。ラベルの妥当性や最新 head のレビュー範囲は判定スクリプトでは判断しない。
 
 ## 最新 head のレビュー範囲
 
@@ -77,7 +77,7 @@ classification_reply_id, verification_head_sha
 - 基準が一意に決まらない、オブジェクトがない、チェックアウトの対象が異なる、または rebase や force-push で祖先関係にない場合は、既存の `pr.diff.read` で PR 全体のレビューへ切り替える。切り替えの理由と確認範囲を報告する。GitHub 操作には既存の `gh` の呼び出し手順を使い、自動的な `git fetch` や新しい `gh` アクションは使わない。
 - 基準が使える場合は既存指摘と修正差分、その影響先に集中する。変更した共有コード・型・設定の呼び出し元や契約を辿り、変更行の外に現れる回帰も確認する。未変更範囲を新しい観点でゼロから再探索しない。今回の PR が導入・悪化させた不具合の経路や受け入れ条件違反に気づいたら、修正差分外でも通常の指摘とし、前回の見落としならその旨を明示する。無関係な問題は [review-criteria.md](review-criteria.md) の別 Issue 候補に分離する。
 - `gate` の入力名 `full_review` は維持する。この入力は上記の範囲で、前回レビューとその後の変更確認を合わせて固定した最新 head を評価した結果であり、判定スクリプトに範囲の判定は移さない。
-- 上記の必須判定記録にある元の Blocker がすべて `Resolved` と確認でき、かつ最新 head のレビューで今回の対象範囲に Blocker がない場合だけ、最新 head に固定した `reviews.create` の `COMMENT` レビューで `LGTM` を投稿する。任意指摘だけが未解消ならその旨を本文と報告に残す。元の Blocker に `Partial`、`Unresolved`、`Unknown` がある場合、判断できない重要な条件がある場合、または新しい Blocker が一つでもある場合は LGTM を投稿しない。
+- 上記の必須判定記録にある元の Blocker がすべて `Resolved` と確認でき、かつ最新 head のレビューで今回のスコープ内に Blocker がない場合だけ、最新 head に固定した `reviews.create` の `COMMENT` レビューで `LGTM` を投稿する。任意指摘だけが未解消ならその旨を本文と報告に残す。元の Blocker に `Partial`、`Unresolved`、`Unknown` がある場合、判断できない重要な条件がある場合、または新しい Blocker が一つでもある場合は LGTM を投稿しない。
 - LGTM の投稿前にペイロードを検証し、投稿後は [投稿 API](posting-api.md) に従って読み直し済みの `reviews.create` の結果を確認する。検証できた LGTM だけを LGTM として報告し、失敗・不明な場合は LGTM として報告しない。
 
 ## 安全な投稿順序
@@ -88,7 +88,7 @@ classification_reply_id, verification_head_sha
 
 ### 2. 最新 head のレビュー
 
-最新 head を再取得し、上記の範囲でレビューして今回の対象範囲の新しい指摘を通常のレビュー結果に含める。Blocker が残る場合や、重要な判定が `Unknown` の場合は LGTM を投稿しない。
+最新 head を再取得し、上記の範囲でレビューして今回のスコープ内の新しい指摘を通常のレビュー結果に含める。Blocker が残る場合や、重要な判定が `Unknown` の場合は LGTM を投稿しない。
 
 ### 3. 検証済み LGTM
 

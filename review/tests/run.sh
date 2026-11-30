@@ -291,7 +291,7 @@ expect_doc_keywords criteria-static-verification "$REVIEW_CRITERIA" '静的な�
 expect_doc_keywords criteria-test-suite-scope "$REVIEW_CRITERIA" '全件成功' 'テストで覆えていない'
 expect_doc_keywords criteria-runtime-first "$REVIEW_CRITERIA" '実行時に依存' '実行結果を優先'
 expect_doc_keywords skill-acceptance-mapping "$REVIEW_SKILL" '受け入れ条件' '対応づけられない' '確認不能'
-expect_doc_keywords skill-preserves-scope-flow "$REVIEW_SKILL" '対象範囲の判定' '棄却'
+expect_doc_keywords skill-preserves-scope-flow "$REVIEW_SKILL" 'スコープ判定' '棄却'
 expect_doc_keywords criteria-scope-evidence-boundary "$REVIEW_CRITERIA" '問題が起きる経路' '因果関係'
 expect_doc_keywords criteria-counter-evidence "$REVIEW_CRITERIA" '反証できなかった' '裏付けとみなしてはならない'
 expect_doc_keywords criteria-preserves-rejected "$REVIEW_CRITERIA" '棄却' '正常なレビュー結果'
