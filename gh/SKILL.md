@@ -5,11 +5,15 @@ description: Perform GitHub operations through a low-level common layer. Reads S
 
 # GH
 
-Use `gh.sh` as the single dispatcher for all GitHub operations.
+Use `gh.sh` as the single dispatcher for all GitHub operations. Resolve `<gh-skill-dir>` to the absolute directory of the `SKILL.md` you read, not to a path in the target repository.
 
 ```bash
-gh/scripts/gh.sh <action-name> [json-input-file]
+"<gh-skill-dir>/scripts/gh.sh" <action-name> [json-input-file]
 ```
+
+Write the request JSON to a private temporary file first. Invoke the executable directly, with the action and file path as arguments, in its own tool call. Inspect the returned envelope separately. Do not wrap the dispatcher in `bash`, put an environment assignment first, or join the call to file generation or output formatting with a pipe, redirection, or shell chain. Stdin input remains supported but is not the recommended form for agent tool calls.
+
+Stable command prefixes do not grant filesystem or network access, and an action's `grant` is not user approval. See [Sandboxed harnesses](../_docs/skill-distribution.md#sandboxed-harnesses) for the read-only distribution paths and approval boundaries.
 
 Runtime prerequisites, macOS setup boundaries, and validation scope: [Runtime compatibility](references/runtime-compatibility.md).
 

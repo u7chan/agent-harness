@@ -11,7 +11,8 @@
 # artifact directory, and the umask stay the same as for `pw.sh open`.
 #
 # Environment:
-#   PW_SESSION    playwright-cli session name (pw.sh default: playwright)
+#   PW_SESSION    playwright-cli session name (pw.sh default: playwright),
+#                 overridden by a leading --session NAME
 #   MARK_MARGIN   crop margin in CSS px (default: 120)
 set -euo pipefail
 umask 077
@@ -19,7 +20,6 @@ umask 077
 SELF="${BASH_SOURCE[0]}"
 SCRIPT_DIR="$(cd -P -- "$(dirname -- "$SELF")" >/dev/null 2>&1 && pwd)"
 PW="$SCRIPT_DIR/pw.sh"
-SESSION="${PW_SESSION:-playwright}"
 MARGIN="${MARK_MARGIN:-120}"
 BEFORE_COLOR="#d6262b"
 AFTER_COLOR="#1a8a3a"
@@ -33,6 +33,7 @@ usage:
   mark.sh shot   <out.png> [margin]  save marks + margin, then remove the marks
   mark.sh clear                      remove every mark and shot helper
 
+Pass --session NAME before the command to override PW_SESSION.
 environment: PW_SESSION (default: playwright), MARK_MARGIN (default: 120)
 EOF
   exit 2
@@ -43,7 +44,7 @@ bad() { printf 'mark.sh: %s\n' "$1" >&2; exit 2; }
 
 # Every playwright-cli call goes through pw.sh: same cwd, same session, banner
 # stripping, browser pinning, and the private artifact directory.
-pw() { PW_SESSION="$SESSION" "$PW" "$@"; }
+pw() { "$PW" "$@"; }
 
 # jget <json> <filter>
 jget() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
@@ -313,12 +314,19 @@ clear_marks() {
         printf 'nothing to clear: the session is not open\n'
         return 0 ;;
     esac
-    printf 'mark.sh: could not clear marks (check PW_SESSION and the cwd used for pw.sh open)\n' >&2
+    printf 'mark.sh: could not clear marks (check the session and the cwd used for pw.sh open)\n' >&2
     return 1
   fi
   cleared="$(jget "$res" '.cleared // 0')"
   printf 'cleared: %s\n' "${cleared:-0}"
 }
+
+if [ "${1:-}" = --session ]; then
+  [ "$#" -ge 3 ] || usage
+  case "$2" in ''|-*) usage ;; esac
+  export PW_SESSION="$2"
+  shift 2
+fi
 
 case "${1:-}" in
   before|after)
@@ -335,7 +343,7 @@ case "${1:-}" in
     js="$(render "$MARK_JS" "LABEL=$(label_json "$label")" "COLOR=$color")"
     res="$(eval_json "$js" "$target")"
     if [ -z "$res" ]; then
-      printf '%s\n' "mark.sh: could not mark (no result). Check the target ref/selector, PW_SESSION, and the cwd used for pw.sh open." >&2
+      printf '%s\n' "mark.sh: could not mark (no result). Check the target ref/selector, session, and cwd used for pw.sh open." >&2
       exit 1
     fi
     if [ "$(jget "$res" '.ok')" != "true" ]; then
@@ -370,7 +378,7 @@ case "${1:-}" in
       case "$code" in
         no-marks) die "no marks. Run before/after first." ;;
         outside) die "the marks are outside the viewport; scroll back before marking" ;;
-        *) die "could not read the marks. Check PW_SESSION and the cwd used for pw.sh open." ;;
+        *) die "could not read the marks. Check the session and the cwd used for pw.sh open." ;;
       esac
     fi
     token="$(jget "$rect" '.token')"

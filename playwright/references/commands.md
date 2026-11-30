@@ -250,7 +250,7 @@ Without `--filename`, `pw.sh` creates a new timestamped snapshot file under its 
 
 ## Browser sessions
 
-**In agent / multi-process environments, prefer `-s=<name>`.** The unnamed `default` session is shared by all processes on this host, so when another agent calls `playwright-cli open` your page can be hijacked, and your subsequent commands may land in the other agent's tabs. Named sessions are isolated. `pw.sh` attaches `PW_SESSION` (default `playwright`) to every command as `-s=`, so normally you do not have to think about it. Use `PW_SESSION=other pw.sh ...` only when you need another session in parallel.
+**Use named sessions when running browser tasks in parallel.** The CLI's unnamed `default` session is shared by all processes on this host, so another agent's `open` can replace the page your commands act on. `pw.sh` passes the effective session name to the CLI as `-s=<name>` and uses it in the artifact identifier. When you need another session, use `pw.sh --session other <command>` for every call, including `open` and `close`. The flag takes precedence over `PW_SESSION` (default `playwright`).
 
 **A session is tied to the workspace of the cwd it was opened from.** A workspace is the nearest ancestor directory that has `.playwright/` (falling back to the package root), and `-s=<name>` does not change that scope. Running from the cwd of another workspace returns `Browser 'xxx' is not open`. **Use the same cwd.** Snapshot paths are also cwd-relative, which makes reading them back easy.
 

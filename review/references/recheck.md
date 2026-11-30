@@ -4,7 +4,13 @@
 
 ## 決定的なスナップショットと責任境界
 
-Review skill は元 finding の再評価、分類理由、最新 head のレビュー、LGTM 可否、ラウンド制御を担当する。取得・投稿・mutation は `gh` Action が担当し、分類や LGTM policy を Action に実装しない。skill は各 read Action の結果を、ネットワーク・時刻・永続 state に依存しない `review/scripts/recheck-state.py` に渡して判定する。
+Review skill は元 finding の再評価、分類理由、最新 head のレビュー、LGTM 可否、ラウンド制御を担当する。取得・投稿・mutation は `gh` Action が担当し、分類や LGTM policy を Action に実装しない。判定用の `recheck-state.sh` は、ネットワーク・時刻・永続 state に依存しない `recheck-state.py` を実行する。
+
+[gh の直接呼び出し](../../gh/SKILL.md)で取得に成功したデータから、操作ごとの入力 JSON を作り、タスク専用の非公開一時ディレクトリに書く。取得失敗を空のスナップショットに置き換えない。`<review-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリ、`<scratch-dir>` は一時ディレクトリの絶対パスに置き換える。ヘルパーはパイプやリダイレクトを付けずに単体で起動し、結果は別に読む。
+
+```bash
+"<review-skill-dir>/scripts/recheck-state.sh" "<scratch-dir>/recheck-input.json"
+```
 
 helper の入力は次の操作を持つ JSON である。
 
@@ -13,7 +19,7 @@ helper の入力は次の操作を持つ JSON である。
 - `plan`: 対象 thread の root が自分の指摘か、未 Resolve か、同じ分類の返信が既に tail にあるか（同 actor・同 root・同分類 = plan レベルの dedup）を判定し、`reuse`（投稿不要）か `post`（投稿する）を返す。対象の特定に失敗した場合は `stop` になる。
 - `gate`: 必須の `snapshot`、`reviewer_login` と元 Blocker の分類返信 `records` を照合し、最新 head の `full_review` 結果から LGTM 可否を判定する。`threads` 0 件の snapshot（自分の root が存在しない）では、本人確認の anchor として `prior_review` を必須で受け取る。入力不備・対象不一致は `stop`、判定結果は `lgtm_eligible` か `blocked` を返す。`lgtm_eligible` は `head_sha` / `root_count` / `record_count` を返し、`threads` 0 件の場合は本人確認に使った `prior_review_id` も返す。
 
-各 record は実行中だけ次を保持し、ファイルや再起動後へ持ち越さない。
+各 record は実行中だけ次を保持する。ヘルパーへの受け渡しに使う一時 JSON は、完了時も停止時も削除し、次の run へ持ち越さない。
 
 ```text
 thread_id, root_comment_id, reviewer_login, classification,
@@ -32,7 +38,7 @@ classification_reply_id, verification_head_sha
   2. `review-threads.read` の `database_id` と `review-comments.read` の数値 ID が一致する。
   3. root の `reviewer_login` が今回のレビュアー自身である。
   4. ユーザー判断待ちの議論ではなく、今回再チェックする自分の指摘である。
-- Resolve 済みのスレッド、他者の root comment、別の会話、ユーザー判断待ちの議論、root を一意に特定できないものは候補にしない。対象の組 `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` は今回の実行中だけ保持し、ファイルや永続状態には保存しない。
+- Resolve 済みのスレッド、他者の root comment、別の会話、ユーザー判断待ちの議論、root を一意に特定できないものは候補にしない。対象の組 `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` は今回の実行中だけ扱い、永続状態には保存しない。
 
 ## 判定と返信
 
@@ -72,7 +78,7 @@ classification_reply_id, verification_head_sha
 - 基準が使える場合は既存指摘と修正差分、その影響先に集中する。変更した共有コード・型・設定の呼び出し元や契約を辿り、変更行外に現れる回帰も確認する。未変更範囲を新しい観点でゼロから再探索しない。今回の PR が導入・悪化させた失敗経路や受け入れ条件違反に気づいたら、修正差分外でも通常の Finding とし、前回の見落としなら明示する。無関係な問題は [review-criteria.md](review-criteria.md) の別 Issue 候補に分離する。
 - `gate` の入力名 `full_review` は維持する。この入力は上記の範囲で、前回レビューとその後の変更確認を合わせて固定した最新 head を評価した結果であり、helper にスコープ判定を移さない。
 - 上記の必須判定 record の元 Blocker がすべて `Resolved` と確認でき、かつ最新 head のレビューで今回スコープの Blocker がない場合だけ、最新 head に固定した `reviews.create` の `COMMENT` レビューで `LGTM` を投稿する。任意指摘だけが未解消ならその旨を本文と報告に残す。元 Blocker の `Partial`、`Unresolved`、`Unknown`、判断できない重要な条件、または新しい Blocker が一つでもあれば LGTM を投稿しない。
-- LGTM の投稿前に payload を検証し、投稿後に対象、本文、head SHA、レビュー状態を再取得して検証する。検証できた LGTM だけを LGTM として報告し、失敗・不明な場合は LGTM として報告しない。
+- LGTM の投稿前に payload を検証し、投稿後は [投稿 API](posting-api.md) に従って読み戻し済みの `reviews.create` の結果を確認する。検証できた LGTM だけを LGTM として報告し、失敗・不明な場合は LGTM として報告しない。
 
 ## 安全な投稿順序
 
@@ -86,7 +92,7 @@ classification_reply_id, verification_head_sha
 
 ### 3. 検証済み LGTM
 
-Blocker がないことを確認した後でだけ、固定した最新 head に対する `COMMENT` の LGTM を投稿し、レスポンスを再取得して PR、本文、commit、レビュー状態が意図どおりであることを確認する。LGTM は「レビューが通った」記録であり、スレッドを自動的に Resolve しない。
+Blocker がないことを確認した後でだけ、固定した最新 head に対する `COMMENT` の LGTM を投稿し、上記の検証を行う。LGTM は「レビューが通った」記録であり、スレッドを自動的に Resolve しない。
 
 ## 明示指示による Resolve
 

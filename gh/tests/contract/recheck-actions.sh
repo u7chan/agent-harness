@@ -284,6 +284,24 @@ if calls_file:
     with open(calls_file, "a", encoding="utf-8") as f:
         f.write(method + " " + endpoint + "\n")
 
+review_endpoint = "repos/u7chan/agent-harness/pulls/200/reviews"
+if method == "POST" and endpoint == review_endpoint:
+    with open(args[args.index("--input") + 1], encoding="utf-8") as f:
+        request = json.load(f)
+    review = {"id": 300, "body": request["body"], "commit_id": request["commit_id"],
+              "state": "COMMENTED" if request["event"] == "COMMENT" else "PENDING",
+              "html_url": "https://github.com/u7chan/agent-harness/pull/200#pullrequestreview-300"}
+    state["review"] = review
+    save(state)
+    output(review)
+    sys.exit(0)
+
+if method == "GET" and endpoint == review_endpoint + "/300":
+    review = state["review"]
+    review.update(json.loads(os.environ.get("MOCK_REVIEW_READBACK", "{}")))
+    output(review)
+    sys.exit(0)
+
 if method == "POST" and endpoint.endswith("/comments"):
     input_path = args[args.index("--input") + 1]
     with open(input_path, encoding="utf-8") as f:
@@ -394,6 +412,39 @@ setup_unresolve_fixture() {
   chmod +x "$FIXTURE_DIR/scripts/actions/review-threads.unresolve.sh"
   write_mock_gh
 }
+
+# The review skill uses this verified envelope instead of a second read of
+# the review itself. Inline comment placement is a separate check.
+test_reviews_create_verifies_lgtm_readback() (
+  setup_fixture_env
+  trap teardown_fixture EXIT
+  cp "$GH_ROOT/scripts/actions/reviews.create.sh" "$FIXTURE_DIR/scripts/actions/"
+  write_mock_gh
+
+  request="$FIXTURE_DIR/request.json"
+  printf '%s\n' '{}' > "$MOCK_GH_STATE"
+  jq -n '{reference:"u7chan/agent-harness", number:200, grant:"write", event:"COMMENT",
+    commit_id:("a" * 40), body:"**LGTM**\n\n前提: 既存契約を維持します。\n"}' > "$request"
+  expected_calls=$'POST repos/u7chan/agent-harness/pulls/200/reviews\nGET repos/u7chan/agent-harness/pulls/200/reviews/300'
+
+  output="$(MOCK_REVIEW_READBACK='{}' fixture_gh reviews.create "$request")" || return 1
+  jq -e --slurpfile request "$request" '
+    .status == "ok" and .target.parent.repository == $request[0].reference and
+    .target.parent.number == $request[0].number and .data.state == "COMMENTED" and
+    .data.body == $request[0].body and .data.commit_id == $request[0].commit_id
+  ' <<< "$output" >/dev/null || return 1
+  assert_eq "$(cat "$MOCK_GH_CALLS")" "$expected_calls" || return 1
+
+  for readback in '{"id":301}' '{"html_url":"different"}' '{"body":"different"}' \
+    '{"commit_id":"different"}' '{"state":"PENDING"}'; do
+    : > "$MOCK_GH_CALLS"
+    rc=0
+    output="$(MOCK_REVIEW_READBACK="$readback" fixture_gh reviews.create "$request")" || rc=$?
+    assert_eq "$rc" 1 || return 1
+    assert_json_eq "$output" '.status' unknown_outcome || return 1
+    assert_eq "$(cat "$MOCK_GH_CALLS")" "$expected_calls" || return 1
+  done
+)
 
 reply_request() {
   local body="${1:-**Resolved**: old evidence}"
@@ -1347,6 +1398,7 @@ PY
 
 main() {
   echo "=== review action contract tests ==="
+  run_test test_reviews_create_verifies_lgtm_readback
   run_test test_reply_posts_and_dedups
   run_test test_reply_dedup_existing
   run_test test_reply_dedup_pagination

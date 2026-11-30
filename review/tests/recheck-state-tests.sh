@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HELPER="$SCRIPT_DIR/../scripts/recheck-state.py"
+HELPER="$SCRIPT_DIR/../scripts/recheck-state.sh"
 FIXTURE="$SCRIPT_DIR/fixtures/recheck-snapshot.json"
 NO_FINDINGS_SNAPSHOT="$SCRIPT_DIR/fixtures/no-findings-snapshot.json"
 TMP="$(mktemp -d /tmp/recheck-state-XXXXXX)"
@@ -12,7 +12,7 @@ H="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 pass_count=0
 
 run_helper() {
-  "$HELPER" < "$1"
+  "$HELPER" "$1"
 }
 
 json_input() {
@@ -67,7 +67,8 @@ done
 # reconcile: review-threads.read output (threads only) normalizes to a
 # canonical snapshot without REST cross-check.
 threads_only="$(jq '{threads: .graphql.threads}' "$FIXTURE")"
-base_reconcile="$(jq '. + {operation:"reconcile"}' <<< "$threads_only" | "$HELPER")"
+jq '. + {operation:"reconcile"}' <<< "$threads_only" > "$TMP/reconcile input.json"
+base_reconcile="$(run_helper "$TMP/reconcile input.json")"
 assert_decision "reconcile baseline threads" "$base_reconcile" ok
 base_snapshot="$(jq -c '.snapshot' <<< "$base_reconcile")"
 assert_field "connection order is retained for the tail" "$base_reconcile" '.snapshot.threads[0].tail_comment_id' 101

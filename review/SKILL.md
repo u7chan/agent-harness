@@ -22,16 +22,17 @@ Pull Request またはローカル変更について、差分によって生じ�
 
 ## 安全条件
 
-- GitHub 操作には `gh/scripts/gh.sh` を使い、github.com だけを対象にする。
+- GitHub 操作には [gh の直接呼び出し](../gh/SKILL.md)を使い、github.com だけを対象にする。
 - レビュー対象由来の検証コマンドは、差分で定義が変更されていないか確認し、変更済みまたは内容を確認できないものを無条件に実行しない。
 - PR の URL から特定した `owner/repo` を全アクションの `reference` に渡し、解決した対象が途中で変わっていないことを確認する。
 - 開始時の head コミットの SHA を記録する。投稿直前に `pr.read` で head の SHA とドラフト状態を再取得し、SHA が変わっていれば投稿せず報告する。
 - `reviews.create` には固定した SHA を `commit_id` として渡す。レビューイベントには `COMMENT` だけを使う。
 - マージ、Issue のクローズ、`APPROVE` レビューは行わない。
 - Resolve は LGTM と独立した「会話を閉じる」記録であり、LGTM から自動的に行わない。Resolve できるのは、明示指示があった場合（手動フロー）、または委譲タスクで自動 Resolve を明示指定された場合（workflow コンテキスト）だけで、`Partial`、`Unresolved`、`Unknown`、他者の root、ユーザー判断待ちの会話は対象にしない。対象の特定、閉会コメント、`review-threads.resolve` の前後確認を含む手順の正本は [recheck.md](references/recheck.md) である。
-- 再チェックでは [recheck.md](references/recheck.md) に従い、分類パース・thread snapshot の正規化・`post|reuse|stop`・LGTM policy を `review/scripts/recheck-state.py` に入力する。返信結果は「投稿成功 / already-applied / stop」の 3 種だけを扱い、skill は元 finding の再評価と LGTM policy だけを判断し、Action に分類判断を移さない。
+- 再チェックでは [recheck.md](references/recheck.md) に従い、分類パース・thread snapshot の正規化・`post|reuse|stop`・LGTM policy の入力を JSON ファイルで `review/scripts/recheck-state.sh` に渡す。返信結果は「投稿成功 / already-applied / stop」の 3 種だけを扱い、skill は元 finding の再評価と LGTM policy だけを判断し、Action に分類判断を移さない。
 - LGTM の投稿と本文・head の検証が成功して初めて LGTM と報告する。
 - 投稿後の確認は、envelope の `ok` が投稿後検証済みを意味するかで分ける。Action が投稿後に再取得して id・URL・本文を照合して `ok` を返す場合（`review-comments.create` など）は、呼び出し側で同じ内容を再取得・照合しない。`review-comments.reply` はこれに加えて PR 所属と `in_reply_to_id` を照合するため、返信ではコメント位置と `commit_id` の照合を求めない。それ以外の投稿は、従来どおりレスポンスを再取得し、対象、本文、コメント位置、`commit_id` が意図どおりか確認する。
+- `reviews.create` の `ok` はレビュー本体の読み戻しを含む。[投稿 API](references/posting-api.md)に従って envelope を確認し、同じレビュー本体を取り直さない。インライン指摘の投稿後確認と、投稿直前の head・Draft の再確認は省略しない。
 - `unknown_outcome` は成功として扱わず、同じ run で自動再投稿しない。失敗・結果不明時の判断は [posting-api.md](references/posting-api.md) の status 定義に従う。
 
 ## 手順

@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PARENT_SCRIPT="$HERDR_DIR/scripts/parent-delegate-async.sh"
 CHILD_SCRIPT="$HERDR_DIR/scripts/child-return-result.sh"
+COLLECT_SCRIPT="$HERDR_DIR/scripts/parent-collect-result.sh"
 START_SCRIPT="$HERDR_DIR/scripts/worktree-team-start.sh"
 GRANT_SCRIPT="$HERDR_DIR/scripts/scope-grant.sh"
 LAYOUT_SCRIPT="$HERDR_DIR/scripts/pane-layout.sh"
@@ -352,10 +353,52 @@ case "${1:-}" in
         fi
         exit "${HERDR_TEST_START_RC:-0}"
         ;;
+      get)
+        # A scripted sequence for the collector: line N of
+        # $HERDR_TEST_AGENT_GETS answers call N, and the last line answers
+        # every later call. A missing file is an unknown agent.
+        [ -s "$HERDR_TEST_AGENT_GETS" ] || {
+          printf '{"error":{"code":"agent_not_found","message":"agent target %s not found"},"id":"cli:agent:get"}\n' "${3:-}"
+          exit 1
+        }
+        get_count=0
+        [ ! -s "$HERDR_TEST_AGENT_GET_COUNT" ] || get_count="$(<"$HERDR_TEST_AGENT_GET_COUNT")"
+        get_count=$((get_count + 1))
+        printf '%s\n' "$get_count" > "$HERDR_TEST_AGENT_GET_COUNT"
+        get_lines="$(wc -l < "$HERDR_TEST_AGENT_GETS")"
+        [ "$get_count" -le "$get_lines" ] || get_count="$get_lines"
+        sed -n "${get_count}p" "$HERDR_TEST_AGENT_GETS"
+        ;;
+      read)
+        # The pane text, cut to the requested number of trailing lines the way
+        # a real read window is.
+        printf '%s\n' "$*" >> "$HERDR_TEST_AGENT_READS"
+        read_lines=''
+        shift 3
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --lines) read_lines="${2:-}"; shift 2 || shift ;;
+            *) shift ;;
+          esac
+        done
+        [ -f "$HERDR_TEST_AGENT_READ" ] || exit "${HERDR_TEST_READ_RC:-1}"
+        if [ -n "${HERDR_TEST_READ_JOIN:-}" ]; then
+          # A terminal that soft-wraps: `recent-unwrapped` joins two rows into
+          # one line, so it returns fewer lines than the rows it was asked for.
+          tail -n "${read_lines:-1000}" "$HERDR_TEST_AGENT_READ" | paste -d ' ' - -
+        else
+          tail -n "${read_lines:-1000}" "$HERDR_TEST_AGENT_READ"
+        fi
+        exit "${HERDR_TEST_READ_RC:-0}"
+        ;;
       wait)
         printf '%s\n' "$*" >> "$HERDR_TEST_WAITS"
-        printf '{"id":"cli:agent:wait","result":{"agent":{"agent":"claude","agent_status":"%s","pane_id":"%s"},"type":"agent_info"}}\n' \
-          "${HERDR_TEST_AGENT_STATUS:-idle}" "${3:-}"
+        if [ -n "${HERDR_TEST_WAIT_ERROR:-}" ]; then
+          printf '{"error":{"code":"%s","message":"wait failed"},"id":"cli:agent:wait"}\n' "$HERDR_TEST_WAIT_ERROR"
+        else
+          printf '{"id":"cli:agent:wait","result":{"agent":{"agent":"claude","agent_status":"%s","pane_id":"%s"},"type":"agent_info"}}\n' \
+            "${HERDR_TEST_AGENT_STATUS:-idle}" "${3:-}"
+        fi
         exit "${HERDR_TEST_WAIT_RC:-0}"
         ;;
       prompt)
@@ -444,6 +487,10 @@ export HERDR_TEST_CALLS="$MOCK_LOG/calls"
 export HERDR_TEST_STARTS="$MOCK_LOG/starts"
 export HERDR_TEST_WAITS="$MOCK_LOG/waits"
 export HERDR_TEST_RENAMES="$MOCK_LOG/renames"
+export HERDR_TEST_AGENT_GETS="$MOCK_LOG/agent-gets"
+export HERDR_TEST_AGENT_GET_COUNT="$MOCK_LOG/agent-get-count"
+export HERDR_TEST_AGENT_READ="$MOCK_LOG/agent-read"
+export HERDR_TEST_AGENT_READS="$MOCK_LOG/agent-reads"
 export HERDR_TEST_CLAUDE_CALLS="$MOCK_LOG/claude-calls"
 # The fake `ps` reads this file: one `<pid>\t<uid>\t<command line>` line per
 # process the test wants the trust writer to see.
@@ -525,7 +572,10 @@ reset_logs() {
   : > "$HERDR_TEST_WAITS"
   : > "$HERDR_TEST_RENAMES"
   : > "$HERDR_TEST_CLAUDE_CALLS"
-  rm -f "$HERDR_TEST_TARGET" "$HERDR_TEST_MESSAGE"
+  : > "$HERDR_TEST_AGENT_GETS"
+  : > "$HERDR_TEST_AGENT_GET_COUNT"
+  : > "$HERDR_TEST_AGENT_READS"
+  rm -f "$HERDR_TEST_TARGET" "$HERDR_TEST_MESSAGE" "$HERDR_TEST_AGENT_READ"
 }
 
 # ---------------------------------------------------------------------------
@@ -675,6 +725,510 @@ parent_success() {
   local return_command="\"${CHILD_SCRIPT}\" \"wG:p1\" <completed|blocked> \"<body>\""
   [[ "$CHILD_SCRIPT" = /* ]]
   [[ "$message" == *"$return_command"* ]]
+}
+
+parent_collect_prompt() {
+  local prompt=$'introduce yourself\nin Japanese' message
+  local result_id=Collect_A-1234567890123456789012
+  # In collection mode only the parent-side helper and CLI are needed.
+  local isolated="$TEST_TMP/collect"
+  mkdir -p "$isolated/lib"
+  cp "$PARENT_SCRIPT" "$isolated/"
+  cp "$HERDR_DIR/scripts/lib/scope.sh" "$isolated/lib/"
+  reset_logs
+
+  HERDR_TEST_RC=0 "$isolated/parent-delegate-async.sh" --collect "$result_id" wG:p2 "$prompt"
+  assert_file_eq wG:p2 "$HERDR_TEST_TARGET"
+  assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
+  message="$(<"$HERDR_TEST_MESSAGE")"
+  [[ "$message" == "$prompt"$'\n\n'* ]]
+  [[ "$message" == *"The result ID for this request is $result_id."* ]]
+  [[ "$message" == *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>' ]]
+  [[ "$message" != *"result_id: $result_id"* && "$message" != *"result_end: $result_id"* ]]
+  [[ "$message" != *'child-return-result.sh'* && "$message" != *'wG:p1'* ]]
+}
+
+parent_collect_fails_closed() {
+  local id
+  reset_logs
+  expect_rc 2 "$PARENT_SCRIPT" --collect wG:p2 prompt
+  for id in '' '-option' 'has space' $'has\nnewline' '日本語' '123456789012345678901234567890123'; do
+    expect_rc 2 "$PARENT_SCRIPT" --collect "$id" wG:p2 prompt
+  done
+  expect_rc 1 env -u HERDR_ENV "$PARENT_SCRIPT" --collect task-1 wG:p2 prompt
+  expect_scope_reject self-pane "$PARENT_SCRIPT" --collect task-1 wG:p1 prompt
+  expect_scope_reject repo-mismatch "$PARENT_SCRIPT" --collect task-1 wE:p2 prompt
+  [ ! -e "$HERDR_TEST_TARGET" ]
+  assert_file_eq 'workspace list ' "$HERDR_TEST_CALLS"
+
+  reset_logs
+  HERDR_TEST_RC=0 "$PARENT_SCRIPT" --collect task-1 wB:p2 prompt
+  assert_file_eq $'workspace list \nagent prompt wB:p2' "$HERDR_TEST_CALLS"
+
+  reset_logs
+  expect_rc 17 env HERDR_TEST_RC=17 "$PARENT_SCRIPT" --collect task-1 wG:p2 prompt
+  assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
+}
+
+# Collector fixtures. The child is wG:p2; the baseline is what --baseline
+# printed before the delegation: the identity and the server-wide counter.
+COLLECT_BASELINE='{"agent":"agy","pane_id":"wG:p2","revision":0,"state_change_seq":100,"terminal_id":"term_a","workspace_id":"wG"}'
+
+# collect_agent <status> <state_change_seq> <completion_seq|null> [terminal-id] [revision]
+collect_agent() {
+  printf '{"id":"cli:agent:get","result":{"agent":{"agent":"agy","agent_status":"%s","completion_seq":%s,"interactive_ready":true,"pane_id":"wG:p2","revision":%s,"state_change_seq":%s,"terminal_id":"%s","workspace_id":"wG"},"type":"agent_info"}}\n' \
+    "$1" "$3" "${5:-0}" "$2" "${4:-term_a}"
+}
+
+# A turn that finished after the delegation: the state before and after the read.
+collect_settled_gets() {
+  { collect_agent done 105 105; collect_agent done 105 105; } > "$HERDR_TEST_AGENT_GETS"
+}
+
+# The echoed instruction, which carries placeholders and never the markers.
+collect_echo() {
+  printf '%s\n' '> investigate the thing' '' 'The result ID for this request is task-7.' '' \
+    'result_id: <result-id>' 'status: <completed|blocked>' 'body:' '<result>' 'result_end: <result-id>' ''
+}
+
+collect_chrome() {
+  printf '%s\n' '──────────' '>' '──────────' '? for shortcuts'
+}
+
+# collect_answer <id> <status> <body line>...
+collect_answer() {
+  local id="$1" status="$2"
+  shift 2
+  printf '  result_id: %s\n  status: %s\n  body:\n' "$id" "$status"
+  printf '  %s\n' "$@"
+  printf '  result_end: %s\n' "$id"
+}
+
+# collect_pane <answer file content from stdin>: echo, a thought line, the
+# answer, then the TUI chrome.
+collect_pane() {
+  { collect_echo; printf '%s\n' '▸ Thought for 6s' ''; cat; collect_chrome; } > "$HERDR_TEST_AGENT_READ"
+}
+
+# collect_run <arguments>: every run starts at the first scripted `agent get`;
+# sets collect_out, collect_err, and collect_rc.
+collect_run() {
+  : > "$HERDR_TEST_AGENT_GET_COUNT"
+  set +e
+  collect_out="$("$COLLECT_SCRIPT" "$@" 2>"$MOCK_LOG/collect-err")"
+  collect_rc=$?
+  set -e
+  collect_err="$(<"$MOCK_LOG/collect-err")"
+}
+
+# collect_expect <exit status> <stderr line>: a refused collection prints nothing
+# on stdout. Written as separate checks because a failing `[ a ] && [ b ]`
+# does not stop a script running under `set -e`.
+collect_expect() {
+  [ "$collect_rc" -eq "$1" ] || { printf 'expected exit %s, got %s: %s\n' "$1" "$collect_rc" "$collect_err" >&2; return 1; }
+  [ "$collect_err" = "$2" ] || { printf 'expected stderr "%s", got "%s"\n' "$2" "$collect_err" >&2; return 1; }
+  [ -z "$collect_out" ] || { printf 'expected no stdout, got "%s"\n' "$collect_out" >&2; return 1; }
+}
+
+# The collector only observes: no prompt, key press, or pane write. Each check
+# is an `if`: a negated command (`! cmd`) never stops a script under `set -e`.
+collect_calls_are_read_only() {
+  if grep -Evq '^agent (get|read|wait) ' "$HERDR_TEST_CALLS"; then
+    printf 'the collector made a call other than agent get, read, or wait:\n%s\n' "$(<"$HERDR_TEST_CALLS")" >&2
+    return 1
+  fi
+  [ ! -e "$HERDR_TEST_TARGET" ]
+}
+
+# The same property read from the source: every herdr call the collector can
+# make is one of the three reads, however the run went.
+collect_script_only_reads() {
+  local calls
+  calls="$(tr '\n' ' ' < "$COLLECT_SCRIPT" | grep -Eo 'herdr\([[:space:]]*"[a-z]+", "[a-z-]+"' | sed -E 's/herdr\([[:space:]]*//' | sort -u)"
+  if [ "$calls" != $'"agent", "get"\n"agent", "read"\n"agent", "wait"' ]; then
+    printf 'unexpected herdr calls in the collector:\n%s\n' "$calls" >&2
+    return 1
+  fi
+  if sed '/^exec python3/,$d' "$COLLECT_SCRIPT" | grep -Ev '^[[:space:]]*#' | grep -Eq '(^|[^[:alnum:]_.-])herdr[[:space:]]+(agent|pane|workspace|worktree|tab)'; then
+    printf 'the collector runs herdr from its shell part, before the python engine\n' >&2
+    return 1
+  fi
+}
+
+collect_baseline_mode() {
+  reset_logs
+  collect_agent done 100 99 > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = "$COLLECT_BASELINE" ]
+  assert_file_eq 'agent get wG:p2' "$HERDR_TEST_CALLS"
+
+  # A session that already exists is part of the identity.
+  collect_agent idle 100 99 | sed 's/"agent_status"/"agent_session":{"agent":"agy","kind":"id","value":"s1"},"agent_status"/' \
+    > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  [ "$collect_rc" -eq 0 ]
+  [[ "$collect_out" == *'"agent_session":{"agent":"agy","kind":"id","value":"s1"}'* ]]
+
+  # A child that is busy, blocked, or unreadable is refused before the delegation.
+  collect_agent working 100 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 5 'collect-stop: not-ready'
+  collect_agent blocked 100 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 5 'collect-stop: not-ready'
+  collect_agent idle 100 99 | sed 's/"interactive_ready":true/"interactive_ready":false/' > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 5 'collect-stop: not-ready'
+  : > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 1 'ERROR: cannot read the child agent state'
+  # An identity that is not usable is an unknown outcome, never a baseline.
+  collect_agent idle -1 99 > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
+  collect_agent idle 100 99 | sed 's/"revision":0/"revision":true/' > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
+  collect_agent idle 100 99 | sed 's/"agent_status"/"agent_session":"","agent_status"/' > "$HERDR_TEST_AGENT_GETS"
+  collect_run --baseline wG:p2
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
+  # A usage error is decided before herdr is called.
+  : > "$HERDR_TEST_CALLS"
+  expect_rc 2 "$COLLECT_SCRIPT" --baseline
+  expect_rc 2 "$COLLECT_SCRIPT" --baseline 'not a pane'
+  expect_rc 2 "$COLLECT_SCRIPT" --baseline -x:p1
+  expect_rc 2 "$COLLECT_SCRIPT" --baseline $'w\xc3\xa9:p1'
+  [ ! -s "$HERDR_TEST_CALLS" ]
+  expect_rc 1 env -u HERDR_ENV "$COLLECT_SCRIPT" --baseline wG:p2
+  collect_calls_are_read_only
+}
+
+collect_accepts_complete_answer() {
+  local expected=$'result_id: task-7\nstatus: completed\nbody:\nfirst line\n  indented\nlast line'
+  reset_logs
+  collect_settled_gets
+  collect_answer task-7 completed 'first line' '  indented' 'last line' | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = "$expected" ]
+  [ -z "$collect_err" ]
+  # State is read before and after the output, in one window.
+  assert_file_eq $'agent get wG:p2\nagent read wG:p2\nagent get wG:p2' "$HERDR_TEST_CALLS"
+  assert_file_eq 'agent read wG:p2 --source recent-unwrapped --lines 200' "$HERDR_TEST_AGENT_READS"
+  collect_calls_are_read_only
+
+  # A blocked report is a collected result too; the status is passed through.
+  reset_logs
+  collect_settled_gets
+  collect_answer task-7 blocked 'needs the schema' | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = $'result_id: task-7\nstatus: blocked\nbody:\nneeds the schema' ]
+
+  # The child's TUI hard-wraps lines, also inside the markers and the ID.
+  reset_logs
+  collect_settled_gets
+  printf '%s\n' '  result_id: task-' '  7' '  status:' '  comple' '  ted' '  body:' '  wrapped' '  text' '  result_end:' '  task-' '  7' | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nwrapped\ntext' ]
+
+  # The first body line keeps its own indentation, and control characters
+  # from the pane never reach the parent.
+  reset_logs
+  collect_settled_gets
+  printf '  result_id: task-7\n  status: completed\n  body:\n      deep first\n  plain\r\n  bell\a and\033 escape\n  result_end: task-7\n' | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' ]
+
+  collect_script_only_reads
+}
+
+collect_rejects_incomplete_answers() {
+  local reason
+  # collect_reject <reason> <description>: the pane in place must not be adopted.
+  collect_reject() {
+    reason="$1"
+    collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+    [ "$collect_rc" -eq 5 ] || { printf 'expected stop (%s), got %s: %s\n' "$2" "$collect_rc" "$collect_err" >&2; return 1; }
+    [ "$collect_err" = "collect-stop: $reason" ] || { printf 'expected %s (%s), got: %s\n' "$reason" "$2" "$collect_err" >&2; return 1; }
+    [ -z "$collect_out" ]
+  }
+  reset_logs
+  collect_settled_gets
+
+  # Output cut inside the body: no end marker.
+  printf '%s\n' '  result_id: task-7' '  status: completed' '  body:' '  half of the answer' | collect_pane
+  collect_reject end-missing 'truncated body'
+  # Cut inside the header: the start marker is not complete either.
+  printf '%s\n' '  result_id: task-7' '  status: completed' | collect_pane
+  collect_reject no-result 'truncated header'
+  # Only the echoed instruction: the delegated turn has not produced an answer.
+  { collect_echo; collect_chrome; } > "$HERDR_TEST_AGENT_READ"
+  collect_reject no-result 'echo only'
+  # An answer to another request, including one whose ID extends this one.
+  collect_answer task-6 completed 'older result' | collect_pane
+  collect_reject no-result 'stale answer'
+  collect_answer task-70 completed 'longer id' | collect_pane
+  collect_reject no-result 'id prefix'
+  # The end marker without a start marker, and an unknown status word.
+  printf '%s\n' '  some tail' '  result_end: task-7' | collect_pane
+  collect_reject start-missing 'end only'
+  printf '%s\n' '  result_id: task-7' '  status: done' '  body:' '  text' '  result_end: task-7' | collect_pane
+  collect_reject start-missing 'unknown status'
+  # Duplicates are ambiguous whichever marker repeats.
+  { collect_answer task-7 completed 'one'; collect_answer task-7 completed 'two'; } | collect_pane
+  collect_reject duplicate-marker 'two answers'
+  { collect_answer task-7 completed 'one'; printf '  result_end: task-7\n'; } | collect_pane
+  collect_reject duplicate-marker 'two end markers'
+  { printf '  result_id: task-7\n  status: completed\n  body:\n  quoted header\n'; collect_answer task-7 completed 'one'; } | collect_pane
+  collect_reject duplicate-marker 'two start markers'
+  # Markers in the wrong order, and nothing between them.
+  printf '%s\n' '  result_end: task-7' '  result_id: task-7' '  status: completed' '  body:' '  text' | collect_pane
+  collect_reject malformed 'start after end'
+  printf '%s\n' '  result_id: task-7' '  status: completed' '  body:' '  result_end: task-7' | collect_pane
+  collect_reject empty-body 'empty body'
+  printf '%s\n' '  result_id: task-7' '  status: completed' '  body:' '' '   ' '  result_end: task-7' | collect_pane
+  collect_reject empty-body 'blank body'
+  collect_calls_are_read_only
+}
+
+collect_rejects_state_mismatch() {
+  reset_logs
+  collect_answer task-7 completed 'result' | collect_pane
+
+  # The turn has not finished: the output is not even read.
+  collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: working'
+  [ ! -s "$HERDR_TEST_AGENT_READS" ]
+  # Idle, but no completion newer than the delegation: the old idle state.
+  collect_agent idle 100 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: not-started'
+  collect_agent done 100 100 > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: not-started'
+  collect_agent unknown 101 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: unknown-state'
+  [ ! -s "$HERDR_TEST_AGENT_READS" ]
+  # Blocked on an approval prompt: stop with the reason, do not read it as a result.
+  collect_agent blocked 101 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: agent-blocked'
+
+  # Another terminal, another agent revision, or another session is not the child.
+  collect_agent done 105 105 term_b > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: target-changed'
+  collect_agent done 105 105 term_a 1 > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: target-changed'
+  collect_agent done 105 105 | sed 's/"agent_status"/"agent_session":{"agent":"agy","kind":"id","value":"s2"},"agent_status"/' \
+    > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "${COLLECT_BASELINE%\}},\"agent_session\":{\"agent\":\"agy\",\"kind\":\"id\",\"value\":\"s1\"}}"
+  collect_expect 5 'collect-stop: target-changed'
+  # A session that first appears after the turn is the first session.
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  # false is not revision 0: the identity is compared with its type.
+  collect_agent done 105 105 term_a false > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: target-changed'
+
+  # The pane changed while it was read.
+  { collect_agent done 105 105; collect_agent done 106 106; } > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: output-changed'
+  { collect_agent done 105 105; collect_agent working 106 null; } > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: output-changed'
+
+  # A pane that changed during the read is reported as changed whatever the
+  # half-read text looked like: an unfinished answer is not "end-missing" then.
+  printf '%s\n' '  result_id: task-7' '  status: completed' '  body:' '  half' | collect_pane
+  { collect_agent done 105 105; collect_agent working 106 null; } > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: output-changed'
+  { collect_agent done 105 105; collect_agent done 105 105 term_b; } > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: target-changed'
+  collect_answer task-7 completed 'result' | collect_pane
+
+  # A baseline for another pane or a malformed one is refused before any read;
+  # a failing read leaves the outcome unknown.
+  collect_settled_gets
+  : > "$HERDR_TEST_CALLS"
+  collect_run task-7 wG:p3 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 2 ]
+  collect_run task-7 wG:p2 'not json'
+  [ "$collect_rc" -eq 2 ]
+  collect_run task-7 wG:p2 '{"pane_id":"wG:p2"}'
+  [ "$collect_rc" -eq 2 ]
+  collect_run task-7 wG:p2 "${COLLECT_BASELINE/\"revision\":0/\"revision\":false}"
+  [ "$collect_rc" -eq 2 ]
+  collect_run task-7 wG:p2 "${COLLECT_BASELINE/\"state_change_seq\":100/\"state_change_seq\":-1}"
+  [ "$collect_rc" -eq 2 ]
+  collect_run task-7 wG:p2 "${COLLECT_BASELINE%\}},\"agent_session\":\"\"}"
+  [ "$collect_rc" -eq 2 ]
+  [ ! -s "$HERDR_TEST_CALLS" ]
+  expect_rc 1 env HERDR_TEST_READ_RC=1 "$COLLECT_SCRIPT" task-7 wG:p2 "$COLLECT_BASELINE"
+  : > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 1 'ERROR: cannot read the child agent state'
+  # A result that cannot be written is one ERROR line and status 1, not a
+  # collected result and not a traceback (Linux only: it needs /dev/full).
+  if [ -w /dev/full ]; then
+    collect_settled_gets
+    set +e
+    collect_err="$("$COLLECT_SCRIPT" --baseline wG:p2 2>&1 >/dev/full)"
+    collect_rc=$?
+    set -e
+    [ "$collect_rc" -eq 1 ]
+    [ "$collect_err" = 'ERROR: unexpected failure (OSError)' ]
+  fi
+  for id in '' '-x' 'a b' 'a/b'; do
+    expect_rc 2 "$COLLECT_SCRIPT" "$id" wG:p2 "$COLLECT_BASELINE"
+  done
+  expect_rc 2 "$COLLECT_SCRIPT" task-7 'not a pane' "$COLLECT_BASELINE"
+  expect_rc 2 "$COLLECT_SCRIPT" task-7 -x:p2 "$COLLECT_BASELINE"
+  expect_rc 2 "$COLLECT_SCRIPT" --wait 0 task-7 wG:p2 "$COLLECT_BASELINE"
+  expect_rc 2 "$COLLECT_SCRIPT" --wait abc task-7 wG:p2 "$COLLECT_BASELINE"
+  expect_rc 2 "$COLLECT_SCRIPT" task-7 wG:p2
+  expect_rc 1 env -u HERDR_ENV "$COLLECT_SCRIPT" task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_calls_are_read_only
+}
+
+collect_widens_the_read_window() {
+  local i
+  # A long answer in a narrow pane: 450 body lines are above a 200-line window.
+  reset_logs
+  collect_settled_gets
+  { for i in $(seq 1 450); do printf 'line %s\n' "$i"; done; } > "$MOCK_LOG/long-body"
+  { printf '  result_id: task-7\n  status: completed\n  body:\n'
+    sed 's/^/  /' "$MOCK_LOG/long-body"
+    printf '  result_end: task-7\n'; } | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$(printf '%s\n' "$collect_out" | sed -n '1,4p')" = $'result_id: task-7\nstatus: completed\nbody:\nline 1' ]
+  [ "$(printf '%s\n' "$collect_out" | tail -n 1)" = 'line 450' ]
+  [ "$(printf '%s\n' "$collect_out" | wc -l)" -eq 453 ]
+  # Each widening reads the same pane again, and the state is checked once at the end.
+  assert_file_eq $'agent read wG:p2 --source recent-unwrapped --lines 200\nagent read wG:p2 --source recent-unwrapped --lines 400\nagent read wG:p2 --source recent-unwrapped --lines 800' \
+    "$HERDR_TEST_AGENT_READS"
+  assert_file_eq $'agent get wG:p2\nagent read wG:p2\nagent read wG:p2\nagent read wG:p2\nagent get wG:p2' "$HERDR_TEST_CALLS"
+
+  # Joined rows return fewer lines than were asked for, which does not mean the
+  # top of the scrollback was reached: the window still widens.
+  reset_logs
+  collect_settled_gets
+  { printf '  result_id: task-7\n  status: completed\n  body:\n'
+    sed 's/^/  /' "$MOCK_LOG/long-body"
+    printf '  result_end: task-7\n'; } | collect_pane
+  HERDR_TEST_READ_JOIN=1 collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$(printf '%s\n' "$collect_out" | sed -n 2p)" = 'status: completed' ]
+  [[ "$collect_out" == *'line 450'* ]]
+  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -ge 3 ]
+  # Widening stops when a wider window shows nothing new.
+  reset_logs
+  collect_settled_gets
+  printf '%s\n' '  some tail' '  result_end: task-7' | collect_pane
+  HERDR_TEST_READ_JOIN=1 collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: start-missing'
+  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -eq 2 ]
+
+  # The window is capped: an answer whose head is further up is not adopted.
+  reset_logs
+  collect_settled_gets
+  { printf '  result_id: task-7\n  status: completed\n  body:\n'
+    for i in $(seq 1 3500); do printf '  line %s\n' "$i"; done
+    printf '  result_end: task-7\n'; } | collect_pane
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: read-limit'
+  [ "$(tail -n 1 "$HERDR_TEST_AGENT_READS")" = 'agent read wG:p2 --source recent-unwrapped --lines 3200' ]
+  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -eq 5 ]
+  # The state is read again before a refusal is trusted.
+  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -eq 2 ]
+  collect_calls_are_read_only
+}
+
+collect_waits_for_completion() {
+  reset_logs
+  collect_answer task-7 completed 'result' | collect_pane
+  # The state seen right after the delegation is still the idle one; the turn
+  # starts, then finishes. `agent wait` matches the idle state at once, so the
+  # collector looks again instead of adopting it.
+  { collect_agent idle 100 null; collect_agent working 101 null; collect_agent done 105 105; collect_agent done 105 105; } \
+    > "$HERDR_TEST_AGENT_GETS"
+  collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nresult' ]
+  # The turn is polled until it starts, then `agent wait` covers the working state.
+  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  if grep -Evq '^agent wait wG:p2 --timeout [0-9]+$' "$HERDR_TEST_WAITS"; then
+    printf 'unexpected agent wait call:\n%s\n' "$(<"$HERDR_TEST_WAITS")" >&2
+    return 1
+  fi
+  [ "$(awk '{ print $5 }' "$HERDR_TEST_WAITS" | sort -n | tail -n 1)" -le 60000 ]
+  collect_calls_are_read_only
+
+  # A turn that already finished needs no wait.
+  reset_logs
+  collect_settled_gets
+  collect_answer task-7 completed 'result' | collect_pane
+  collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ ! -s "$HERDR_TEST_WAITS" ]
+
+  # The timeout is a pending outcome, not a failure and not a result.
+  reset_logs
+  collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
+  HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: timeout'
+  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  # A child that has not started is looked at once a second, not in a tight
+  # loop, and `agent wait` (which matches its idle state at once) is not used.
+  reset_logs
+  collect_agent idle 100 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run --wait 1500 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: timeout'
+  [ ! -s "$HERDR_TEST_WAITS" ]
+  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -ge 2 ]
+  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -le 5 ]
+  # A turn that finishes as the wait expires is still collected: the state is
+  # read once more before a timeout is reported.
+  reset_logs
+  collect_answer task-7 completed 'late result' | collect_pane
+  { collect_agent working 101 null; collect_agent done 105 105; collect_agent done 105 105; } > "$HERDR_TEST_AGENT_GETS"
+  HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
+  [ "$collect_rc" -eq 0 ]
+  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nlate result' ]
+  # A message that merely mentions the timeout is not a timeout.
+  reset_logs
+  collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
+  HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR='not_found","message":"timeout' collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 1 'ERROR: herdr agent wait failed'
+  # Without --wait a running turn is also pending, and nothing waits.
+  reset_logs
+  collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: working'
+  [ ! -s "$HERDR_TEST_WAITS" ]
+  # A wait that fails for another reason leaves the outcome unknown.
+  reset_logs
+  collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
+  HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=agent_not_found collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 1 'ERROR: herdr agent wait failed'
+  # A blocked child ends the wait with the reason instead of waiting out the timeout.
+  reset_logs
+  { collect_agent working 101 null; collect_agent blocked 102 null; } > "$HERDR_TEST_AGENT_GETS"
+  collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: agent-blocked'
+  collect_calls_are_read_only
 }
 
 child_success() {
@@ -2941,7 +3495,7 @@ setup_markdown_fixture() {
   cp "$HERDR_DIR/../herdr-issue-pr-workflow/SKILL.md" "$MARKDOWN_FIXTURE_ROOT/herdr-issue-pr-workflow/SKILL.md"
   cp "$HERDR_DIR/../herdr-issue-pr-workflow/references/kickoff-task-template.md" \
     "$MARKDOWN_FIXTURE_ROOT/herdr-issue-pr-workflow/references/kickoff-task-template.md"
-  cp "$HERDR_DIR/../_docs/pi-development.md" "$MARKDOWN_FIXTURE_ROOT/_docs/pi-development.md"
+  cp "$HERDR_DIR"/../_docs/{pi-development,skill-distribution}.md "$MARKDOWN_FIXTURE_ROOT/_docs/"
 }
 
 replace_in_file() {
@@ -3035,9 +3589,17 @@ run_test() {
   pass "$test_name"
 }
 
-expected_count=47
+expected_count=55
 
 run_test parent_success
+run_test parent_collect_prompt
+run_test parent_collect_fails_closed
+run_test collect_baseline_mode
+run_test collect_accepts_complete_answer
+run_test collect_rejects_incomplete_answers
+run_test collect_rejects_state_mismatch
+run_test collect_widens_the_read_window
+run_test collect_waits_for_completion
 run_test child_success
 run_test child_blocked
 run_test invalid_arguments

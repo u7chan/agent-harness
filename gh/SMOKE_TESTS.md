@@ -1,5 +1,8 @@
 # GH Smoke Tests
 
+These developer tests exercise stdin and check the output with shell pipelines.
+For agent tool calls, use the direct file-argument form in [GH](SKILL.md).
+
 ## Prerequisites
 
 ```bash

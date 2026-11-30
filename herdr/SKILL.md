@@ -90,20 +90,22 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 通常の委譲は fire-and-forget で、`--wait` を使わない。既存エージェントへタスクを送り、後のターンで `herdr agent get` と `herdr agent read` を使って状態とターミナル出力を確認する。
 
-親子間の直接的な結果返却には、次の薄いラッパーを使う。
+親子間の直接的な結果返却には、次の薄いラッパーを使う。子がサンドボックス内などで Herdr CLI やサーバーを使えないと分かっている場合は、委譲前に [親側で回収する](references/async-delegation.md#parent-side-result-collection) 方式を選ぶ（基準値の取得、`--collect` での委譲、`parent-collect-result.sh` での回収）。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
 
 ```bash
-herdr/scripts/parent-delegate-async.sh <child-pane> "<prompt>"
-herdr/scripts/child-return-result.sh <direct-parent-pane> <completed|blocked> "<body>"
+"<herdr-skill-dir>/scripts/parent-delegate-async.sh" <child-pane> "<prompt>"
+"<herdr-skill-dir>/scripts/child-return-result.sh" <direct-parent-pane> <completed|blocked> "<body>"
 ```
+
+配布先の読み取り許可は Herdr サーバーへの接続や委譲の許可とは別である（[Sandboxed harnesses](../_docs/skill-distribution.md#sandboxed-harnesses)）。
 
 新しい親→子の委譲、および結果の返却を期待する追加タスクには、必ず親ラッパーを使う。[Resolve the delegation target](#resolve-the-delegation-target) に従って対象を解決し、エージェント名ではなく返されたペイン ID を渡す。ラッパーも候補の成立条件の一部として扱う。ラッパーがない、実行されていない、非 0 で終了する、あるいはその辺を拒否すると予測できる場合、候補は無効。許可された辺で対象を解決し直すか `blocked` を報告する。ラッパー用プロンプトを手作業で再構築せず、生の `herdr agent prompt`、別ラッパー、`pane send-text` へフォールバックしない。通信失敗や結果不明の場合、状態を確認せずに再送しない。scope 拒否と通信失敗は区別する。子ラッパー内部の生の `herdr agent prompt` は固定された返却経路であり、親→子で生のプロンプトを送る許可ではない。別 Herdr サーバーへの委譲は、ユーザーが対象ペインを明示しても非対応なので停止する。
 
-親ラッパーは呼び出し元自身のペインを検証し、子への辺を分類する（[Worktree workspaces](#worktree-workspaces)）。その後で、現在の `$HERDR_PANE_ID`、解決した表示名、子ラッパーの絶対パスをプロンプトへ追加する。子ラッパーは状態 1 つと自由形式の本文をそのペインへ返し、書き込みの直前に逆方向の同じスコープ検証を行う。拒否された辺では終了コード 3 で、stderr に `scope-reject: <reason>` を出し、対象には何も書き込まない。各委譲の辺には直接の親が必ず 1 つだけ存在する。ラッパーのプロトコル、表示名、失敗処理、worktree ルールは [Async delegation](references/async-delegation.md) を参照する。
+親ラッパーはどちらの返却方式でも呼び出し元自身のペインを検証し、子への辺を分類する（[Worktree workspaces](#worktree-workspaces)）。直接返却する場合だけ、親ペインの ID と表示名、子ラッパーの絶対パスをプロンプトへ追加する。子ラッパーは状態と本文を親へ返し、書き込み直前に逆方向の同じスコープ検証を行う。拒否された辺には書き込まず、終了コード 3 と `scope-reject: <reason>` を返す。各委譲の辺には直接の親が必ず 1 つだけ存在する。ラッパーのプロトコル、表示名、失敗処理、worktree ルールは [Async delegation](references/async-delegation.md) を参照する。
 
-ラッパーは引数と環境を検証し、既存の `herdr agent prompt` を実行して結果を伝播する。親ラッパーは親の表示名を解決するために読み取り専用の `herdr pane get` も 1 回呼ぶ。取得失敗時はプロンプト内でペイン ID だけを使用する。ラッパーは待機、再試行、キューイング、状態永続化、Herdr リソース作成を行わない。
+ラッパーは引数と環境を検証し、既存の `herdr agent prompt` を 1 回呼ぶ。直接返却時の表示名取得に失敗した場合はペイン ID だけを使う。ラッパーは待機、再試行、キューイング、状態永続化、Herdr リソース作成を行わない。
 
-結果の返却待ちで親をブロックしない。返却は親ペインへプロンプトとして注入され、親がツール呼び出し中なら Pi は steering として、Claude は queue としてそのプロンプトをキューへ入れ、現在のアシスタントターンのツール呼び出し完了後に処理する。`sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。ターンを終了して注入プロンプトに次のターンを開始させるか、フォアグラウンドコマンドを短く保つ。そうしなければ、キュー内の返却はコマンドの終了・タイムアウト・中断まで処理されない。
+結果の返却待ちで親をブロックしない。直接返却では親ペインにプロンプトが届く。ツール呼び出し中なら Pi は steering、Claude は queue として受け取り、現在のツール呼び出しが完了してから処理する。親回収では、バックグラウンドコマンドの終了を次のターンとして親へ返せるハーネスなら、`parent-collect-result.sh --wait <timeout-ms>` をバックグラウンドで開始してターンを終える。返せないハーネスでは、次のターンに `--wait` なしで回収する。どちらも `sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。
 
 作業中の親への返却でエージェント種別に固有の問題が見つかった場合は、停止して再現手順を記録する。ラッパーへ待機やキューイングを追加しない。
 

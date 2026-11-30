@@ -40,8 +40,7 @@ PNG_1X1='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQG
 cat > "$WORK/bin/playwright-cli" <<'SHIM'
 #!/usr/bin/env bash
 set -uo pipefail
-: > "${FAKE_LOG:?}"
-for a in "$@"; do printf 'ARG[%s]\n' "$a" >> "$FAKE_LOG"; done
+for a in "$@"; do printf 'ARG[%s]\n' "$a" >> "${FAKE_LOG:?}"; done
 printf 'OUTPUT_DIR=%s\n' "${PLAYWRIGHT_MCP_OUTPUT_DIR:-}" >> "$FAKE_LOG"
 
 emit() {
@@ -103,7 +102,7 @@ RC=0
 run() { # run <mark.sh args...>; fake behavior comes from exported FAKE_* vars
   : > "$FAKE_LOG"
   OUT="$( cd "$WORK/cwd" && env -u PW_ARTIFACT_DIR -u PLAYWRIGHT_MCP_OUTPUT_DIR \
-    PW_BIN="$WORK/bin/playwright-cli" PW_SESSION=marktest bash "$MARK" "$@" 2>&1 )"
+    PW_BIN="$WORK/bin/playwright-cli" PW_SESSION=marktest "$MARK" "$@" 2>&1 )"
   RC=$?
 }
 
@@ -232,6 +231,22 @@ check_contains "usage lists the commands" "$OUT" 'mark.sh before'
 
 run nope
 check_eq "unknown subcommand is a usage error" "$RC" 2
+
+run --session evidence after e2 ラベル
+check_eq "named mark returns 0" "$RC" 0
+check_eq "named mark overrides PW_SESSION" "$(grep '^ARG\[-s=' "$FAKE_LOG")" 'ARG[-s=evidence]'
+
+run --session evidence shot "$WORK/out/named.png"
+check_eq "named shot returns 0" "$RC" 0
+check_eq "shot evaluation, screenshot, and cleanup all use the selected session" \
+  "$(grep '^ARG\[-s=' "$FAKE_LOG")" $'ARG[-s=evidence]\nARG[-s=evidence]\nARG[-s=evidence]'
+
+run --session '' clear
+check_eq "empty session name is a usage error" "$RC" 2
+check_eq "malformed flag never calls the CLI" "$(cat "$FAKE_LOG")" ''
+
+run --session evidence
+check_eq "missing command after --session is a usage error" "$RC" 2
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
