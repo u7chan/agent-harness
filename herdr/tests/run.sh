@@ -677,6 +677,49 @@ parent_success() {
   [[ "$message" == *"$return_command"* ]]
 }
 
+parent_collect_prompt() {
+  local prompt=$'introduce yourself\nin Japanese' message
+  local result_id=Collect_A-1234567890123456789012
+  # In collection mode only the parent-side helper and CLI are needed.
+  local isolated="$TEST_TMP/collect"
+  mkdir -p "$isolated/lib"
+  cp "$PARENT_SCRIPT" "$isolated/"
+  cp "$HERDR_DIR/scripts/lib/scope.sh" "$isolated/lib/"
+  reset_logs
+
+  HERDR_TEST_RC=0 "$isolated/parent-delegate-async.sh" --collect "$result_id" wG:p2 "$prompt"
+  assert_file_eq wG:p2 "$HERDR_TEST_TARGET"
+  assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
+  message="$(<"$HERDR_TEST_MESSAGE")"
+  [[ "$message" == "$prompt"$'\n\n'* ]]
+  [[ "$message" == *"The result ID for this request is $result_id."* ]]
+  [[ "$message" == *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:' ]]
+  [[ "$message" != *"result_id: $result_id"* ]]
+  [[ "$message" != *'child-return-result.sh'* && "$message" != *'wG:p1'* ]]
+}
+
+parent_collect_fails_closed() {
+  local id
+  reset_logs
+  expect_rc 2 "$PARENT_SCRIPT" --collect wG:p2 prompt
+  for id in '' '-option' 'has space' $'has\nnewline' '日本語' '123456789012345678901234567890123'; do
+    expect_rc 2 "$PARENT_SCRIPT" --collect "$id" wG:p2 prompt
+  done
+  expect_rc 1 env -u HERDR_ENV "$PARENT_SCRIPT" --collect task-1 wG:p2 prompt
+  expect_scope_reject self-pane "$PARENT_SCRIPT" --collect task-1 wG:p1 prompt
+  expect_scope_reject repo-mismatch "$PARENT_SCRIPT" --collect task-1 wE:p2 prompt
+  [ ! -e "$HERDR_TEST_TARGET" ]
+  assert_file_eq 'workspace list ' "$HERDR_TEST_CALLS"
+
+  reset_logs
+  HERDR_TEST_RC=0 "$PARENT_SCRIPT" --collect task-1 wB:p2 prompt
+  assert_file_eq $'workspace list \nagent prompt wB:p2' "$HERDR_TEST_CALLS"
+
+  reset_logs
+  expect_rc 17 env HERDR_TEST_RC=17 "$PARENT_SCRIPT" --collect task-1 wG:p2 prompt
+  assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
+}
+
 child_success() {
   local body=$'summary line\nsecond line'
   HERDR_TEST_RC=0 "$CHILD_SCRIPT" wG:p2 completed "$body"
@@ -3035,9 +3078,11 @@ run_test() {
   pass "$test_name"
 }
 
-expected_count=47
+expected_count=49
 
 run_test parent_success
+run_test parent_collect_prompt
+run_test parent_collect_fails_closed
 run_test child_success
 run_test child_blocked
 run_test invalid_arguments

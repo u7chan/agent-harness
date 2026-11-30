@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s <child-pane> "<prompt>"\n' "$0" >&2
+  printf '       %s --collect <result-id> <child-pane> "<prompt>"\n' "$0" >&2
   exit 2
 }
 
@@ -19,6 +20,18 @@ valid_pane() {
   [[ "$1" =~ ^[[:alnum:]_.-]+:[[:alnum:]_.-]+$ ]]
 }
 
+valid_result_id() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$ ]]
+}
+
+collect_id=''
+if [ "${1:-}" = --collect ]; then
+  [ "$#" -eq 4 ] || usage
+  valid_result_id "$2" || usage
+  collect_id="$2"
+  shift 2
+fi
 [ "$#" -eq 2 ] || usage
 
 target="$1"
@@ -37,7 +50,9 @@ valid_workspace "$workspace" || fail 'HERDR_WORKSPACE_ID must be a valid workspa
 [ -n "$prompt" ] || usage
 [ "${HERDR_ENV:-}" = 1 ] || fail 'HERDR_ENV must be 1'
 command -v herdr >/dev/null 2>&1 || fail 'herdr is required'
-[ -x "$child_script" ] || fail 'child-return-result.sh is required'
+if [ -z "$collect_id" ]; then
+  [ -x "$child_script" ] || fail 'child-return-result.sh is required'
+fi
 
 # Scope check before any lookup or write. Same-workspace delegation stays as
 # it was; a cross-workspace edge is classified from server state and grants.
@@ -45,6 +60,20 @@ target_workspace="${target%%:*}"
 [ "$target" != "$parent_pane" ] || scope_reject self-pane
 if [ "$target_workspace" != "$workspace" ]; then
   scope_require "$workspace" "$target_workspace"
+fi
+
+if [ -n "$collect_id" ]; then
+  # This mode needs no return command in the child and no lookup of the parent.
+  delegation_prompt="${prompt}
+
+Result delivery: the parent will read the final response in this pane. Do not run a command, write a file, or contact another pane to deliver the result.
+The result ID for this request is ${collect_id}.
+Start your final response with the lines below, replacing the placeholders with that ID and one status. Use completed if the task is complete, or blocked if you cannot finish. After body:, write the non-empty result or the reason you are blocked. Do not quote or fence the result, and do not emit the header before the final response.
+
+result_id: <result-id>
+status: <completed|blocked>
+body:"
+  exec herdr agent prompt "$target" "$delegation_prompt"
 fi
 
 # Best-effort display name for the parent pane, matching what Herdr shows on
