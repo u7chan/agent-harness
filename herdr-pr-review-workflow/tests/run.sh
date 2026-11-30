@@ -63,7 +63,7 @@ for value in (
     'Round 3 後も Blocker があれば', 'Draft のまま停止',
     'polish', '最大 2 回', '通常ラウンドへ戻さず', 'polish は既定で実施せず',
     '受け入れ条件ごとの検証結果',
-    '分類返信だけでは LGTM としない', 'workflow コンテキストの auto-resolve',
+    '分類返信だけでは LGTM としない', 'ワークフロー実行時の auto-resolve',
     '(thread_id, root_comment_id, reviewer_login, classification_reply_id)',
     'resolved=true', '現在の PR head で必須検証がすべて成功',
     'grant: "sensitive-write"', 'draft=false', '同じ head',

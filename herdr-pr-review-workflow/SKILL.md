@@ -16,7 +16,7 @@ Issue は必須ではない。PR がまだない場合は Draft PR の作成か�
 
 - ペイン、エージェントの起動、委譲、非同期の結果返却は [Herdr](../herdr/SKILL.md) に従う。
 - GitHub の読み書きはすべて [GH](../gh/SKILL.md) のディスパッチャーを使う。
-- レビュー基準、再チェック、LGTM 検証、Resolve の方針は [Review](../review/SKILL.md)、特に [再チェック手順](../review/references/recheck.md) を正本とする。ここではルールを重複定義しない。
+- レビュー基準、再チェック、LGTM 検証、Resolve の方針は [Review](../review/SKILL.md)、特に [再チェック手順](../review/references/recheck.md) に従う。ここではルールを重複定義しない。
 - 現在のエージェントの起動仕様は変更しない。別の coordinator、`impl`、`pr-fix`、`ui-tester` を起動しない。
 - レビュアーは実装・コミット・push を行わない。レビューイベントは `COMMENT` だけを使い、`APPROVE`、マージ、Issue のクローズは行わない。
 - Ready は AI レビュー通過後の最終状態であり、最終ゲートは人間である。マージは行わない。ユーザーが確認後に明示的に指示した場合だけ、別操作として扱い、手順は [_docs/skill-distribution.md](../_docs/skill-distribution.md#merge--rollout) に従う。
@@ -114,7 +114,7 @@ Herdr の `scripts/parent-delegate-async.sh` で委譲し、`scripts/child-retur
 1. **Round 1**：Review スキルの PR モードを明示的に依頼する。GitHub へのレビュー投稿とその検証を必須とし、`completed` または `blocked` の報告にレビュー ID/URL、レビュー対象 head、指摘件数、Blocker、検証済み LGTM 状態を含めさせる。プロンプトの送信や未検証の LGTM 申告だけでは完了としない。
 2. **Fixes**：Blocker が残る場合、現在のエージェントが投稿済みフィードバックを読み、スコープを拡大せず修正する。必須検証をすべて通し、コミット、push を行い、リポジトリの指示に従って該当コメントに返信する。修正を push したという理由だけでスレッドを Resolve しない。push 結果が不明、または検証失敗の場合は先に進まない。人間レビュー用サマリがある PR では、修正 push 後に `head` を最新 head へ更新し、説明が変わる場合はサマリとメディアを生成し直す（[_docs/human-brief.md](../_docs/human-brief.md)）。
 3. **Round 2 / Round 3**：修正 push の確認後、同じレビュアーに [再チェック手順](../review/references/recheck.md) を明示的に依頼する。以前の未解決指摘の再分類と、同手順で定める範囲における最新 head のレビューの両方を実施させる。分類返信だけでは LGTM としない。運用・互換性要件を引き継ぐ。
-4. 再チェック委譲時に workflow コンテキストの auto-resolve を明示的に指定する。対象判定、返信確認、対象、軽量チェックは正本の再チェック手順に従う。引き継ぎ時には検証済み対象の組 `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` を要求し、その組を正本とする。新たな読み取り結果から対象を再構築しない。各 Resolve 後に `review-threads.read` で `resolved=true` を確認する。
+4. 再チェック委譲時にワークフロー実行時の auto-resolve を明示的に指定する。対象判定、返信確認、最小限の確認は [再チェック手順](../review/references/recheck.md) に従う。引き継ぎ時には検証済み対象の組 `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` を要求し、その組を正確な対象一覧として扱う。最新の再取得から対象を作り直さない。各 Resolve 後に `review-threads.read` で `resolved=true` を確認する。
 
 初回を含め、レビューは最大 3 ラウンドとする。最新 head で Blocker のない検証済み LGTM が得られたら、polish の対象を確認し、対象がなければ完了処理へ進む。Round 3 後も Blocker があれば Draft のまま停止し、残存条件と証拠を報告する。通常のラウンドを追加しない。
 `blocked`、重大な不確実性、head の変更、未確認の書き込みでも停止する。Nit / Consider / FYI や別 Issue 候補だけでは、Review スキルが認めた LGTM を妨げない。
