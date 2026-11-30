@@ -89,6 +89,7 @@ command -v python3 >/dev/null 2>&1 || fail 'python3 is required'
 
 exec python3 -I - "$mode" "$result_id" "$child_pane" "$baseline" "$wait_ms" <<'PY'
 import json
+import os
 import re
 import subprocess
 import sys
@@ -117,7 +118,10 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 def finish(code, stream, line):
     print(line, file=stream)
-    sys.exit(code)
+    stream.flush()
+    # Not sys.exit: the interpreter would flush stdout once more, and when that
+    # is what failed, the failure would replace this status with 120.
+    os._exit(code)
 
 
 def error(message):
@@ -326,14 +330,16 @@ def run_collect(baseline):
 def main():
     if mode == "baseline":
         run_baseline()
-        return
-    try:
-        baseline = json.loads(baseline_text)
-    except ValueError:
-        baseline = None
-    if not valid_baseline(baseline):
-        finish(2, sys.stderr, "ERROR: the baseline is not the --baseline value for this child pane")
-    run_collect(baseline)
+    else:
+        try:
+            baseline = json.loads(baseline_text)
+        except ValueError:
+            baseline = None
+        if not valid_baseline(baseline):
+            finish(2, sys.stderr, "ERROR: the baseline is not the --baseline value for this child pane")
+        run_collect(baseline)
+    # A result that could not be written must not look like a collected one.
+    sys.stdout.flush()
 
 
 try:

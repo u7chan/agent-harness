@@ -1056,12 +1056,17 @@ collect_rejects_state_mismatch() {
   : > "$HERDR_TEST_AGENT_GETS"
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   [ "$collect_rc" -eq 1 ]
-  # Whatever else goes wrong inside, the report is one ERROR line and status 1,
-  # not a traceback. A deeply nested document is a failure the parser does not
-  # classify as a ValueError.
-  python3 -c 'print("[" * 100000)' > "$HERDR_TEST_AGENT_GETS"
-  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  collect_expect 1 'ERROR: unexpected failure (RecursionError)'
+  # A result that cannot be written is one ERROR line and status 1, not a
+  # collected result and not a traceback (Linux only: it needs /dev/full).
+  if [ -w /dev/full ]; then
+    collect_settled_gets
+    set +e
+    collect_err="$("$COLLECT_SCRIPT" --baseline wG:p2 2>&1 >/dev/full)"
+    collect_rc=$?
+    set -e
+    [ "$collect_rc" -eq 1 ]
+    [ "$collect_err" = 'ERROR: unexpected failure (OSError)' ]
+  fi
   for id in '' '-x' 'a b' 'a/b'; do
     expect_rc 2 "$COLLECT_SCRIPT" "$id" wG:p2 "$COLLECT_BASELINE"
   done
