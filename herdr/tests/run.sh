@@ -830,10 +830,29 @@ collect_expect() {
   [ -z "$collect_out" ] || { printf 'expected no stdout, got "%s"\n' "$collect_out" >&2; return 1; }
 }
 
-# The collector only observes: no prompt, key press, or pane write.
+# The collector only observes: no prompt, key press, or pane write. Each check
+# is an `if`: a negated command (`! cmd`) never stops a script under `set -e`.
 collect_calls_are_read_only() {
-  ! grep -Evq '^agent (get|read|wait) ' "$HERDR_TEST_CALLS"
+  if grep -Evq '^agent (get|read|wait) ' "$HERDR_TEST_CALLS"; then
+    printf 'the collector made a call other than agent get, read, or wait:\n%s\n' "$(<"$HERDR_TEST_CALLS")" >&2
+    return 1
+  fi
   [ ! -e "$HERDR_TEST_TARGET" ]
+}
+
+# The same property read from the source: every herdr call the collector can
+# make is one of the three reads, however the run went.
+collect_script_only_reads() {
+  local calls
+  calls="$(tr '\n' ' ' < "$COLLECT_SCRIPT" | grep -Eo 'herdr\([[:space:]]*"[a-z]+", "[a-z-]+"' | sed -E 's/herdr\([[:space:]]*//' | sort -u)"
+  if [ "$calls" != $'"agent", "get"\n"agent", "read"\n"agent", "wait"' ]; then
+    printf 'unexpected herdr calls in the collector:\n%s\n' "$calls" >&2
+    return 1
+  fi
+  if sed '/^exec python3/,$d' "$COLLECT_SCRIPT" | grep -Ev '^[[:space:]]*#' | grep -Eq '(^|[^[:alnum:]_.-])herdr[[:space:]]+(agent|pane|workspace|worktree|tab)'; then
+    printf 'the collector runs herdr from its shell part, before the python engine\n' >&2
+    return 1
+  fi
 }
 
 collect_baseline_mode() {
@@ -863,21 +882,24 @@ collect_baseline_mode() {
   collect_expect 5 'collect-stop: not-ready'
   : > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 1 ]
+  collect_expect 1 'ERROR: cannot read the child agent state'
   # An identity that is not usable is an unknown outcome, never a baseline.
   collect_agent idle -1 99 > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 1 ]
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
   collect_agent idle 100 99 | sed 's/"revision":0/"revision":true/' > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 1 ]
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
   collect_agent idle 100 99 | sed 's/"agent_status"/"agent_session":"","agent_status"/' > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 1 ]
+  collect_expect 1 'ERROR: the child agent state has no usable identity'
+  # A usage error is decided before herdr is called.
+  : > "$HERDR_TEST_CALLS"
   expect_rc 2 "$COLLECT_SCRIPT" --baseline
   expect_rc 2 "$COLLECT_SCRIPT" --baseline 'not a pane'
   expect_rc 2 "$COLLECT_SCRIPT" --baseline -x:p1
   expect_rc 2 "$COLLECT_SCRIPT" --baseline $'w\xc3\xa9:p1'
+  [ ! -s "$HERDR_TEST_CALLS" ]
   expect_rc 1 env -u HERDR_ENV "$COLLECT_SCRIPT" --baseline wG:p2
   collect_calls_are_read_only
 }
@@ -921,10 +943,7 @@ collect_accepts_complete_answer() {
   [ "$collect_rc" -eq 0 ]
   [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' ]
 
-  # The helper cannot write to the child.
-  ! grep -Eq 'agent (prompt|send-keys)|pane (send-text|send-keys|run)|--wait ' "$COLLECT_SCRIPT" ||
-    grep -Eq -- '--wait <timeout-ms>' "$COLLECT_SCRIPT"
-  ! grep -Eq '"(agent|pane)", "(prompt|send-keys|send-text|run)"' "$COLLECT_SCRIPT"
+  collect_script_only_reads
 }
 
 collect_rejects_incomplete_answers() {
@@ -1015,6 +1034,10 @@ collect_rejects_state_mismatch() {
   # A session that first appears after the turn is the first session.
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   [ "$collect_rc" -eq 0 ]
+  # false is not revision 0: the identity is compared with its type.
+  collect_agent done 105 105 term_a false > "$HERDR_TEST_AGENT_GETS"
+  collect_run task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 5 'collect-stop: target-changed'
 
   # The pane changed while it was read.
   { collect_agent done 105 105; collect_agent done 106 106; } > "$HERDR_TEST_AGENT_GETS"
@@ -1055,7 +1078,7 @@ collect_rejects_state_mismatch() {
   expect_rc 1 env HERDR_TEST_READ_RC=1 "$COLLECT_SCRIPT" task-7 wG:p2 "$COLLECT_BASELINE"
   : > "$HERDR_TEST_AGENT_GETS"
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 1 ]
+  collect_expect 1 'ERROR: cannot read the child agent state'
   # A result that cannot be written is one ERROR line and status 1, not a
   # collected result and not a traceback (Linux only: it needs /dev/full).
   if [ -w /dev/full ]; then
@@ -1146,7 +1169,10 @@ collect_waits_for_completion() {
   [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nresult' ]
   # The turn is polled until it starts, then `agent wait` covers the working state.
   [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
-  ! grep -Evq '^agent wait wG:p2 --timeout [0-9]+$' "$HERDR_TEST_WAITS"
+  if grep -Evq '^agent wait wG:p2 --timeout [0-9]+$' "$HERDR_TEST_WAITS"; then
+    printf 'unexpected agent wait call:\n%s\n' "$(<"$HERDR_TEST_WAITS")" >&2
+    return 1
+  fi
   [ "$(awk '{ print $5 }' "$HERDR_TEST_WAITS" | sort -n | tail -n 1)" -le 60000 ]
   collect_calls_are_read_only
 

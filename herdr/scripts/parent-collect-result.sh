@@ -25,7 +25,8 @@
 #
 # Stdout on success is the baseline JSON, or `result_id:`, `status:`, `body:`
 # and the verified body (never the end marker). Every other outcome is a single
-# line on stderr and a distinct exit status:
+# line on stderr, except a usage error, which prints the two usage lines, and
+# has a distinct exit status:
 #
 #   0  baseline printed, or result collected
 #   1  error: ERROR: <message>; the outcome is unknown, nothing is inferred
@@ -154,6 +155,12 @@ def herdr(*args, timeout=CALL_TIMEOUT_SECONDS):
     return done.returncode, done.stdout
 
 
+def same(left, right):
+    # False == 0 and True == 1 in Python, so a field is the same only when its
+    # type is too.
+    return type(left) is type(right) and left == right
+
+
 def is_count(value):
     # bool is an int in Python, and a counter is never negative.
     return type(value) is int and value >= 0
@@ -250,12 +257,12 @@ def run_baseline():
 
 def run_collect(baseline):
     def same_agent(agent):
-        if any(agent.get(key) != baseline[key] for key in IDENTITY):
+        if not all(same(agent.get(key), baseline[key]) for key in IDENTITY):
             return False
         # The session id appears only after the first turn, so a baseline
         # without one accepts any; a recorded session must not change.
         session = baseline.get("agent_session")
-        return session is None or agent.get("agent_session") == session
+        return session is None or same(agent.get("agent_session"), session)
 
     def classify(agent):
         if not same_agent(agent):
@@ -282,7 +289,7 @@ def run_collect(baseline):
         after = read_agent()
         if not same_agent(after):
             stop("target-changed")
-        if any(after.get(key) != before.get(key) for key in SETTLED):
+        if not all(same(after.get(key), before.get(key)) for key in SETTLED):
             stop("output-changed")
         if verdict[0] == "stop":
             stop(verdict[1])
