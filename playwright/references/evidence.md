@@ -11,10 +11,10 @@ workflow documents that use this reference.
 
 ## Prerequisites
 
-- Open the page through `pw.sh open` from the same cwd you will run `mark.sh`
-  in, and use the same `PW_SESSION`. `mark.sh` always calls `pw.sh`, so browser
-  pinning (`--browser=chromium`), the private artifact directory, the umask,
-  and the update-banner stripping stay in effect.
+- Open the page through `pw.sh` from the same cwd you will run `mark.sh`
+  in, and use the same session name. Pass `--session NAME` before the command on
+  both scripts for an explicit name; this overrides `PW_SESSION`. `mark.sh`
+  always calls `pw.sh`, so it uses the same artifact directory and browser session.
 - `playwright-cli` must support `screenshot [target]` (an element selector).
   It has no `--clip`; the marked area is captured as an element screenshot.
   Verified with 0.1.24.
@@ -35,10 +35,10 @@ workflow documents that use this reference.
 ## Commands
 
 ```bash
-PW_SESSION=<session> mark.sh before <target> <label>
-PW_SESSION=<session> mark.sh after  <target> <label>
-PW_SESSION=<session> mark.sh shot   <absolute-path.png> [margin]
-PW_SESSION=<session> mark.sh clear
+mark.sh --session <name> before <target> <label>
+mark.sh --session <name> after  <target> <label>
+mark.sh --session <name> shot   <absolute-path.png> [margin]
+mark.sh --session <name> clear
 ```
 
 - `<target>` is a snapshot ref such as `e123` or a selector that matches one
@@ -53,17 +53,19 @@ PW_SESSION=<session> mark.sh clear
 
 ## Capture flow
 
+Use the absolute paths to the skill's scripts, and run each command separately.
+Replace `<evidence-dir>` with a private temporary directory outside the repository.
+
 ```bash
-export PW_ARTIFACT_DIR="${TMPDIR:-/tmp}/evidence/<topic>"
-PW_SESSION=playwright mark.sh clear
-PW_SESSION=playwright mark.sh before e6 "余白なし"
-PW_SESSION=playwright mark.sh shot "$PW_ARTIFACT_DIR/01-before.png"
+mark.sh --session evidence clear
+mark.sh --session evidence before e6 "余白なし"
+mark.sh --session evidence shot "<evidence-dir>/01-before.png"
 # open the changed screen, snapshot again, then mark the same component
-PW_SESSION=playwright mark.sh after e4 "余白あり"
-PW_SESSION=playwright mark.sh shot "$PW_ARTIFACT_DIR/01-after.png"
+mark.sh --session evidence after e4 "余白あり"
+mark.sh --session evidence shot "<evidence-dir>/01-after.png"
 ```
 
-Capture before and after at the same viewport size: `pw.sh resize <width> <height>`.
+Capture before and after at the same viewport size: `pw.sh --session evidence resize <width> <height>`.
 
 Do not scroll between placing marks and running `shot`: marks are positioned
 fixed at placement time and do not follow the page.

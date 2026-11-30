@@ -14,9 +14,10 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 HOME_DIR="$TMP_DIR/home"
 MOCK_DIR="$TMP_DIR/mock"
 BIN_DIR="$TMP_DIR/bin"
-mkdir -p "$HOME_DIR" "$MOCK_DIR" "$BIN_DIR"
-NORMAL_BODY="$TMP_DIR/normal-reply.md"
-RECHECK_BODY="$TMP_DIR/recheck-reply.md"
+SCRATCH_DIR="$TMP_DIR/request files"
+mkdir -p "$HOME_DIR" "$MOCK_DIR" "$BIN_DIR" "$SCRATCH_DIR"
+NORMAL_BODY="$SCRATCH_DIR/reply.md"
+RECHECK_BODY="$SCRATCH_DIR/recheck.md"
 
 # Quotes, backslashes, Japanese text, and the trailing newline must survive.
 cat > "$NORMAL_BODY" <<'EOF'
@@ -63,14 +64,17 @@ extract_example() {
 render_example() {
   extract_example "$1" "$TMP_DIR/example.raw"
   [ -s "$TMP_DIR/example.raw" ] || fail "example marker not found: $1"
+  # Pin the command shape, not the way the input file was generated.
+  grep -Eq '^"<gh-skill-dir>/scripts/gh\.sh" review-comments\.reply "<scratch-dir>/(recheck-)?reply\.json"$' \
+    "$TMP_DIR/example.raw" || fail "example must invoke gh.sh directly with a file argument: $1"
   sed -e 's#<owner>#acme#g' -e 's#<repo>#widgets#g' -e 's#<number>#7#g' -e 's#<root-comment-id>#1001#g' \
-    -e "s#/tmp/<topic>-reply.md#$NORMAL_BODY#g" -e "s#/tmp/<topic>-recheck.md#$RECHECK_BODY#g" \
-    -e "s#/tmp/<topic>-reply.json#$TMP_DIR/reply.json#g" "$TMP_DIR/example.raw" > "$2"
+    -e "s#<scratch-dir>#$SCRATCH_DIR#g" -e "s#<gh-skill-dir>#$REPO_ROOT/gh#g" \
+    -e "s#<review-skill-dir>#$REVIEW_DIR#g" "$TMP_DIR/example.raw" > "$2"
 }
 
 run_example() {
   rm -rf "$MOCK_DIR"; mkdir -p "$MOCK_DIR"
-  ( cd "$REPO_ROOT"; HOME="$HOME_DIR" XDG_CONFIG_HOME="$HOME_DIR/.config" PATH="$BIN_DIR:$PATH" MOCK_GH_DIR="$MOCK_DIR" MOCK_GH_MISMATCH="${2:-0}" bash "$1" )
+  ( cd "$TMP_DIR"; HOME="$HOME_DIR" XDG_CONFIG_HOME="$HOME_DIR/.config" PATH="$BIN_DIR:$PATH" MOCK_GH_DIR="$MOCK_DIR" MOCK_GH_MISMATCH="${2:-0}" bash -e "$1" )
 }
 
 assert_body() {
@@ -94,19 +98,25 @@ assert_body "recheck example" "$RECHECK_BODY"
 
 INVALID_EXAMPLE="$TMP_DIR/invalid-example.sh"
 sed 's#--argjson reply_to 1001#--arg reply_to invalid#' "$NORMAL_EXAMPLE" > "$INVALID_EXAMPLE"
-invalid="$(run_example "$INVALID_EXAMPLE" 0)" || fail "invalid example failed"
+rc=0
+invalid="$(run_example "$INVALID_EXAMPLE" 0)" || rc=$?
+[ "$rc" = 1 ] || fail "invalid example must exit 1, got $rc"
 expect "$invalid" '.status + ":" + .error.code' 'failed:TYPE_MISMATCH' invalid
 [ ! -e "$MOCK_DIR/posted" ] || fail "invalid input reached POST"
 
 GRANT_EXAMPLE="$TMP_DIR/grant-example.sh"
 sed 's#grant: "write"#grant: "read"#' "$NORMAL_EXAMPLE" > "$GRANT_EXAMPLE"
-grant="$(run_example "$GRANT_EXAMPLE" 0)" || fail "grant example failed"
+rc=0
+grant="$(run_example "$GRANT_EXAMPLE" 0)" || rc=$?
+[ "$rc" = 1 ] || fail "insufficient grant must exit 1, got $rc"
 expect "$grant" '.status + ":" + .error.code' 'failed:GRANT_INSUFFICIENT' grant
 [ ! -e "$MOCK_DIR/posted" ] || fail "insufficient grant reached POST"
 
 # POST succeeds, but the re-read body differs: the action must report
 # unknown_outcome even though its data may carry the created id and URL.
-unknown="$(run_example "$NORMAL_EXAMPLE" 1)" || fail "unknown-outcome example failed"
+rc=0
+unknown="$(run_example "$NORMAL_EXAMPLE" 1)" || rc=$?
+[ "$rc" = 1 ] || fail "unknown outcome must exit 1, got $rc"
 expect "$unknown" '.status' unknown_outcome unknown
 [ "$unknown" != "$normal" ] || fail "unknown_outcome was rendered like success"
 

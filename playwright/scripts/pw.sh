@@ -16,6 +16,32 @@ read -r -a PW_CMD <<< "$PW_BIN"
 PW_SESSION="${PW_SESSION:-playwright}"
 PW_SNAPSHOT_MAX="${PW_SNAPSHOT_MAX:-12000}"
 
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  pw.sh [--session NAME] <command> [args...]  run one playwright-cli command
+  pw.sh [--session NAME] -                   batch on stdin, stops at first failure
+  pw.sh [--session NAME] open [url] [opts]    open with preflight (--headed for a visible window)
+  pw.sh recover                             close-all then kill-all (asks nothing; affects all sessions)
+
+--session NAME must precede the command and overrides PW_SESSION. It is not accepted with recover.
+Env: PW_SESSION (default: playwright), PW_SNAPSHOT_MAX (default: 12000), PW_HEADED (1 = visible window; anything else = headless), PW_BIN, PW_ARTIFACT_DIR
+EOF
+  exit 2
+}
+
+# Select the session before deriving its artifact directory. Leave the CLI's
+# own flags (such as --raw) and command arguments alone.
+case "${1:-}" in
+  --session)
+    [ "$#" -ge 3 ] || usage
+    case "$2" in ''|-*) usage ;; esac
+    case "$3" in ''|recover|--session|--session=*) usage ;; esac
+    PW_SESSION="$2"
+    shift 2 ;;
+  --session=*) usage ;;
+esac
+
 hash_input() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum
@@ -46,22 +72,6 @@ else
   PW_ARTIFACT_ROOT="${TMPDIR:-/tmp}/playwright-cli"
   PW_ARTIFACT_DIR="$PW_ARTIFACT_ROOT/$PW_ARTIFACT_ID"
 fi
-
-usage() {
-  cat >&2 <<'EOF'
-Usage:
-  pw.sh <command> [args...]     run one playwright-cli command
-  pw.sh - <<'EOF'               batch: one command per line, stops at first failure
-  fill e1 "user@example.com"
-  click e3
-  EOF
-  pw.sh open [url] [opts]       open with preflight (--headed for a visible window)
-  pw.sh recover                 close-all then kill-all (asks nothing; affects other sessions)
-
-Env: PW_SESSION (default: playwright), PW_SNAPSHOT_MAX (default: 12000), PW_HEADED (1 = visible window; anything else = headless), PW_BIN, PW_ARTIFACT_DIR
-EOF
-  exit 2
-}
 
 fail() {
   printf '[pw] ERROR: %s\n' "$1" >&2
@@ -177,7 +187,7 @@ run_one() {
   # from another workspace dir". It is not a broken session; do not send the
   # agent to recover (which kills every session on the host).
   if grep -q 'is not open' "$out" "$err"; then
-    note 'not open. run: pw.sh open <url> from the same cwd you opened it in'
+    note 'not open. run: pw.sh open <url> from the same cwd with the same session'
   elif grep -qE 'Session closed|EADDRINUSE' "$out" "$err"; then
     note 'session broken? try: pw.sh recover (confirm with the user first) then pw.sh open <url>'
   fi

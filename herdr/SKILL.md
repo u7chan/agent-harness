@@ -90,12 +90,14 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 通常の委譲は fire-and-forget で、`--wait` を使わない。既存エージェントへタスクを送り、後のターンで `herdr agent get` と `herdr agent read` を使って状態とターミナル出力を確認する。
 
-親子間の直接的な結果返却には、次の薄いラッパーを使う。
+親子間の直接的な結果返却には、次の薄いラッパーを使う。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
 
 ```bash
-herdr/scripts/parent-delegate-async.sh <child-pane> "<prompt>"
-herdr/scripts/child-return-result.sh <direct-parent-pane> <completed|blocked> "<body>"
+"<herdr-skill-dir>/scripts/parent-delegate-async.sh" <child-pane> "<prompt>"
+"<herdr-skill-dir>/scripts/child-return-result.sh" <direct-parent-pane> <completed|blocked> "<body>"
 ```
+
+配布先の読み取り許可は Herdr サーバーへの接続や委譲の許可とは別である（[Sandboxed harnesses](../_docs/skill-distribution.md#sandboxed-harnesses)）。
 
 新しい親→子の委譲、および結果の返却を期待する追加タスクには、必ず親ラッパーを使う。[Resolve the delegation target](#resolve-the-delegation-target) に従って対象を解決し、エージェント名ではなく返されたペイン ID を渡す。ラッパーも候補の成立条件の一部として扱う。ラッパーがない、実行されていない、非 0 で終了する、あるいはその辺を拒否すると予測できる場合、候補は無効。許可された辺で対象を解決し直すか `blocked` を報告する。ラッパー用プロンプトを手作業で再構築せず、生の `herdr agent prompt`、別ラッパー、`pane send-text` へフォールバックしない。通信失敗や結果不明の場合、状態を確認せずに再送しない。scope 拒否と通信失敗は区別する。子ラッパー内部の生の `herdr agent prompt` は固定された返却経路であり、親→子で生のプロンプトを送る許可ではない。別 Herdr サーバーへの委譲は、ユーザーが対象ペインを明示しても非対応なので停止する。
 

@@ -182,7 +182,7 @@ check_contains "2a truncated notice" "$out" 'truncated at 200 bytes'
 check_contains "2b hints at find / --depth / partial snapshot" "$out" 'pw.sh snapshot --depth=N'
 
 # --- 3. batch stops at first failure --------------------------------------
-out="$(SHIM_FAIL_ON='click e2' PW_SESSION=t bash "$PW" - 2>&1 <<'EOF'
+out="$(SHIM_FAIL_ON='click e2' "$PW" --session t - 2>&1 <<'EOF'
 # comment line is skipped
 
 fill e1 "a"
@@ -375,12 +375,41 @@ EOF
 check_contains "17d batch open adds bundled Chromium by default" \
   "$(cat "$SHIM_ARGV")" 'ARG[--browser=chromium]'
 
-# --- 18. mark.sh suite ----------------------------------------------------
+# --- 18. explicit wrapper session -----------------------------------------
+PW_SESSION=other "$PW" --session evidence open https://example.com/ >/dev/null 2>&1
+check_eq "18a named open exits 0" "$?" "0"
+argv="$(cat "$SHIM_ARGV")"
+check_eq "18b --session overrides PW_SESSION and injects one CLI session flag" \
+  "$(grep '^ARG\[-s=' "$SHIM_ARGV")" 'ARG[-s=evidence]'
+check_not_contains "18c the wrapper flag is not passed downstream" "$argv" 'ARG[--session]'
+check_contains "18d named open uses Chromium preflight" "$argv" 'ARG[--browser=chromium]'
+check_contains "18e artifact directory uses the selected session" "$argv" "OUTPUT_DIR=$(artifact_dir evidence)"
+
+out="$("$PW" --session evidence --raw eval "document.title")"
+check_eq "18f --raw still works with a named session" "$out" '"Example Domain"'
+check_contains "18g subsequent calls use the same session" "$(cat "$SHIM_ARGV")" 'ARG[-s=evidence]'
+
+expect_session_error() {
+  local name="$1" rc
+  shift
+  rm -f "$SHIM_ARGV"
+  "$PW" --session "$@" >/dev/null 2>&1
+  rc=$?
+  check_eq "$name exits 2" "$rc" "2"
+  [ ! -e "$SHIM_ARGV" ] || ng "$name" "the CLI was called"
+}
+expect_session_error "18h missing session name"
+expect_session_error "18i missing command" evidence
+expect_session_error "18j empty session name" '' open
+expect_session_error "18k flag instead of a session name" --raw eval
+expect_session_error "18l recover cannot be scoped to one session" evidence recover
+
+# --- 19. mark.sh suite ----------------------------------------------------
 printf '\n--- scripts/mark.sh ---\n'
 if bash "$SCRIPT_DIR/mark.sh"; then
-  ok "18 mark.sh suite"
+  ok "19 mark.sh suite"
 else
-  ng "18 mark.sh suite" "see the failures above"
+  ng "19 mark.sh suite" "see the failures above"
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

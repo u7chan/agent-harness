@@ -33,7 +33,9 @@ One command = one tool call. Decide the next step from the `ref` it returns. If 
 
 **Run from the same cwd as `open`.** A session is tied to the workspace of the cwd (the nearest ancestor directory that has `.playwright/`), and the `-s` name does not change that scope.
 
-Always finish with `pw.sh close`. Automatically generated snapshots and other artifacts are written to a private, identifier-based directory outside the workspace under `${TMPDIR:-/tmp}/playwright-cli/<identifier>` and snapshots are inlined by the wrapper, so they do not create Git changes. Set `PW_ARTIFACT_DIR` when a different artifact location is required.
+To choose a named session, put `--session NAME` before the command (for example, `pw.sh --session evidence open https://example.com/`). The flag overrides `PW_SESSION`; without either, the name is `playwright`. Use the same name on subsequent commands and always finish with `close` on that session.
+
+Automatically generated snapshots and other artifacts are written to a private, identifier-based directory outside the workspace under `${TMPDIR:-/tmp}/playwright-cli/<identifier>`. Snapshots are inlined by the wrapper, so they do not create Git changes. Set `PW_ARTIFACT_DIR` when a different artifact location is required. In a sandboxed harness, keep calls direct and use only approved paths and browser runtime access (see [Sandboxed harnesses](../_docs/skill-distribution.md#sandboxed-harnesses)).
 
 ## Showing the browser
 
@@ -48,14 +50,11 @@ Headed is decided at `open` time. `open` stops and relaunches the session, and t
 
 ## Batch (consecutive operations with no need to see the state in between)
 
-Bundle consecutive operations when you do not need the intermediate snapshots. **It stops at the first failure** and reports which line it stopped on. Only the last successful snapshot is inlined.
+Prefer direct, single commands in harnesses with prefix-based approval. Where stdin batching is supported, `pw.sh -` can read consecutive operations on stdin when you do not need the intermediate snapshots. **It stops at the first failure** and reports which line it stopped on. Only the last successful snapshot is inlined. Example batch input:
 
-```bash
-pw.sh - <<'EOF'
+```text
 fill e1 "user@example.com"
-fill e2 "secret"
-click e3
-EOF
+fill e2 "example"
 ```
 
 One command per line. Blank lines and lines starting with `#` are skipped. Only `'…'` and `"…"` quoting is interpreted (`fill e1 "hello world"` is one argument). Wrap a value containing `'` in `"…"`. `\` is not interpreted. `"` cannot appear inside `"…"`.
@@ -78,13 +77,14 @@ pw.sh open https://example.com/ --mobile  # the mobile view is lighter
 ## PR evidence screenshots
 
 To show a UI change, capture before/after stills with the changed area marked:
-`scripts/mark.sh` draws a dashed box with a short label, and `shot` saves only
+`<skill-dir>/scripts/mark.sh` (below: `mark.sh`) draws a dashed box with a short label, and `shot` saves only
 the marked area plus a margin, then removes the marks. Run it from the same cwd
-as `open`, with the same `PW_SESSION`; every call goes through `pw.sh`.
+as `open`, with the same session; every call goes through `pw.sh`. Use an absolute
+PNG output path in a private temporary directory (`<evidence-dir>`).
 
 ```bash
-PW_SESSION=playwright scripts/mark.sh before e6 "余白なし"
-PW_SESSION=playwright scripts/mark.sh shot "$PW_ARTIFACT_DIR/01-before.png"
+mark.sh --session evidence before e6 "余白なし"
+mark.sh --session evidence shot "<evidence-dir>/01-before.png"
 ```
 
 Rules, geometry limits, and the pre-publish check:
@@ -92,9 +92,9 @@ Rules, geometry limits, and the pre-publish check:
 
 ## When it breaks
 
-`is not open` alone means nothing is broken (not opened yet / already closed / cwd from another workspace). Re-running `pw.sh open <url>` is enough. **recover is not needed.**
+`is not open` alone means nothing is broken (not opened yet / already closed / cwd from another workspace). Re-run `open` with the same session from the intended cwd. **recover is not needed.**
 
-Only when `Session closed` / `EADDRINUSE` occurs, or `open` itself fails, run `pw.sh recover` (`close-all` → `kill-all`). `kill-all` **sweeps in every session on the host**, so confirm with the user first.
+Only when `Session closed` / `EADDRINUSE` occurs, or `open` itself fails, run `pw.sh recover` (`close-all` → `kill-all`). `kill-all` **sweeps in every session on the host**, so confirm with the user first. `recover` does not accept `--session`.
 
 ## Environment variables
 
