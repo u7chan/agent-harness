@@ -64,15 +64,18 @@ fi
 
 if [ -n "$collect_id" ]; then
   # This mode needs no return command in the child and no lookup of the parent.
+  # The baseline for parent-collect-result.sh is taken before this call.
   delegation_prompt="${prompt}
 
 Result delivery: the parent will read the final response in this pane. Do not run a command, write a file, or contact another pane to deliver the result.
 The result ID for this request is ${collect_id}.
-Start your final response with the lines below, replacing the placeholders with that ID and one status. Use completed if the task is complete, or blocked if you cannot finish. After body:, write the non-empty result or the reason you are blocked. Do not quote or fence the result, and do not emit the header before the final response.
+Write your final response in exactly the form below, replacing each placeholder with that ID or one status. Use completed if the task is complete, or blocked if you cannot finish. After body:, write the non-empty result or the reason you are blocked, then end with the result_end line. Do not quote or fence the result, do not emit either marker line anywhere else, and do not write anything after the result_end line.
 
 result_id: <result-id>
 status: <completed|blocked>
-body:"
+body:
+<result>
+result_end: <result-id>"
   exec herdr agent prompt "$target" "$delegation_prompt"
 fi
 

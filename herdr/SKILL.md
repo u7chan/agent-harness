@@ -90,7 +90,7 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 通常の委譲は fire-and-forget で、`--wait` を使わない。既存エージェントへタスクを送り、後のターンで `herdr agent get` と `herdr agent read` を使って状態とターミナル出力を確認する。
 
-親子間の直接的な結果返却には、次の薄いラッパーを使う。子がサンドボックス内などで Herdr CLI やサーバーを使えないと分かっている場合は、委譲時に `--collect <result-id>` を選び、[親側で回収する](references/async-delegation.md#parent-side-result-collection)。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
+親子間の直接的な結果返却には、次の薄いラッパーを使う。子がサンドボックス内などで Herdr CLI やサーバーを使えないと分かっている場合は、委譲前に [親側で回収する](references/async-delegation.md#parent-side-result-collection) 方式を選ぶ（基準値の取得、`--collect` での委譲、`parent-collect-result.sh` での回収）。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
 
 ```bash
 "<herdr-skill-dir>/scripts/parent-delegate-async.sh" <child-pane> "<prompt>"
@@ -105,7 +105,7 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 ラッパーは引数と環境を検証し、既存の `herdr agent prompt` を 1 回呼ぶ。直接返却時の表示名取得に失敗した場合はペイン ID だけを使う。ラッパーは待機、再試行、キューイング、状態永続化、Herdr リソース作成を行わない。
 
-結果の返却待ちで親をブロックしない。直接返却では親ペインにプロンプトが届く。ツール呼び出し中なら Pi は steering、Claude は queue として受け取り、現在のツール呼び出しが完了してから処理する。親回収では自動で次のターンを起動しない。どちらも `sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。
+結果の返却待ちで親をブロックしない。直接返却では親ペインにプロンプトが届く。ツール呼び出し中なら Pi は steering、Claude は queue として受け取り、現在のツール呼び出しが完了してから処理する。親回収では、`parent-collect-result.sh --wait` をバックグラウンドで実行できるハーネスなら、そのまま開始してターンを終える。終了が次のターンとして親へ届く。できないハーネスでは次のターンに `--wait` なしで回収する。どちらも `sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。
 
 作業中の親への返却でエージェント種別に固有の問題が見つかった場合は、停止して再現手順を記録する。ラッパーへ待機やキューイングを追加しない。
 
