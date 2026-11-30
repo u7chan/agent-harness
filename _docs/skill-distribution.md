@@ -101,7 +101,7 @@ Verifying unmerged skills is session-scoped; the canonical procedure lives in [s
 
 ### Merge → rollout
 
-This section is the single authoritative procedure for merging a PR of this repository and for rolling the merged revision out. It covers `main`: the merge method, the branch-deletion setting, and the required check names below belong to this repository, so a repository with different settings needs its own reading of the same steps.
+This section is the single authoritative procedure for merging a PR of this repository and for rolling the merged revision out. It covers `main`: the merge method, the branch-deletion setting, and the required check name below belong to this repository, so a repository with different settings needs its own reading of the same steps.
 
 #### Merge
 
@@ -113,7 +113,9 @@ Stop on any failure or unknown result in the following checks.
 - `base.ref` is `main`, `base.repo` is this repository, and `head.repo` is the expected one. A PR based on another branch (an `epic` branch) is outside this procedure and is handed over.
 - `git remote get-url origin` names the repository passed to gh. `--repo` fixes the gh target only; with a fork as `origin`, the later `git fetch origin main` reads the fork, and running the commands from the same checkout does not change that.
 - `head.sha` is the verified SHA: the reviewed LGTM target, or the SHA named by the instruction.
-- Every required check is `completed` with `success`. `pr.checks.read` carries no required flag, and one check name appears once for the push run and once for the pull request run, so match names instead of counting entries. For this repository the required names are the two jobs of [`.github/workflows/contract-tests.yml`](../.github/workflows/contract-tests.yml). Zero checks, a missing required name, a pending status, or any conclusion other than `success` stops the merge.
+- Every required check is `completed` with `success`. `pr.checks.read` carries no required flag, and one check name appears once for the push run and once for the pull request run, so match names instead of counting entries. For this repository the only required check name is the Linux job `Contract tests, consistency checks, and mock tests` in [`.github/workflows/contract-tests.yml`](../.github/workflows/contract-tests.yml). Zero checks, a missing required check name, or a required check that is not `completed` or has any conclusion other than `success` stops the merge.
+
+The other job in [`.github/workflows/contract-tests.yml`](../.github/workflows/contract-tests.yml), `macOS attachments (system Bash 3.2, mock gh)`, is optional: it still runs on every push and pull request and its result is reported, but it is not a required merge check. A `cancelled` conclusion (such as failing to acquire a runner with zero steps executed) or a pending status on this optional job does not stop the merge. If the job actually runs and finishes with `failure`, do not ignore it: report the failure before merging and ask for a decision on whether to proceed.
 
 Run the commands below in the checkout whose `origin` you verified. Keep the pre-merge head and the subject; both are the reference for the checks after the merge.
 
