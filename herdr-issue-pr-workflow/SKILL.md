@@ -258,9 +258,9 @@ orchestrator は修正 push 後に、人間レビュー用サマリがある PR 
 
 ### Review loop
 
-修正 push を確認した後、同じ `review` エージェントに Review スキルの再チェック手順（`review/references/recheck.md`）を明示的に依頼し、以前の未解決指摘をすべて再チェックするとともに最新 head をレビューさせる。ユーザーの運用・互換性要件も引き継ぐ。通常の PR モードだけを依頼したり、再チェックを任意にしたりしない。委譲には以前の未解決 root コメントの再分類と、正本の定める範囲での最新 head レビューの**両方**を必須として記載する。再分類への返信だけでは LGTM の根拠にならない。
+修正 push を確認した後、同じ `review` エージェントに Review スキルの再チェック手順（`review/references/recheck.md`）を明示的に依頼し、以前の未解決指摘をすべて再チェックするとともに最新 head をレビューさせる。ユーザーの運用・互換性要件も引き継ぐ。通常の PR モードだけを依頼したり、再チェックを任意にしたりしない。委譲には以前の未解決の先頭コメントの再分類と、再チェック手順で定める範囲での最新 head レビューの**両方**を必須として記載する。再分類への返信だけでは LGTM の根拠にならない。
 
-再チェック委譲では、このワークフローの auto-resolve 指定も渡す。分類返信を投稿し LGTM を検証した後、レビュアーが `Resolved` と分類したスレッドを Resolve する（[Completion](#completion) 参照）か、検証済み対象を orchestrator へ引き渡してから orchestrator が Resolve する。Review スキルの再チェック参照（`references/recheck.md` の「Workflow コンテキストの自動 Resolve」）がトリガー、返信確認、軽量チェック、実行の正本となる。ワークフロー側は auto-resolve を指定するだけで、方針を再定義・再導出しない。引き継ぎ時の報告には、各対象を `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` の組で含める（Review スキルの再チェック報告仕様参照）。orchestrator は新しい読み取り結果から対象を再導出せず、報告された集合を正本とする。各対象に `review-threads.resolve` を実行し、`review-threads.read` で読み直して `resolved=true` を確認する。
+再チェック委譲では、このワークフローの auto-resolve 指定も渡す。分類返信を投稿し LGTM を検証した後、レビュアーが `Resolved` と分類したスレッドを Resolve する（[Completion](#completion) 参照）か、検証済み対象を orchestrator へ引き渡してから orchestrator が Resolve する。Review スキルの再チェック手順（`references/recheck.md` の「ワークフロー経由の自動 Resolve」）をトリガー、返信確認、最小限の確認、実行の基準とする。ワークフロー側は auto-resolve を指定するだけで、方針を再定義・再導出しない。引き継ぎ時の報告には、各対象を `(thread_id, root_comment_id, reviewer_login, classification_reply_id)` の組で含める（Review スキルの再チェック報告仕様参照）。orchestrator は最新の再取得から対象を作り直さず、報告された集合を正確な対象一覧として扱う。各対象に `review-threads.resolve` を実行し、`review-threads.read` で読み直して `resolved=true` を確認する。
 
 最初の PR 全体レビューを Round 1 と数え、合計最大 3 ラウンドとする。
 
@@ -278,16 +278,16 @@ Herdr や GitHub の操作の周囲に別の再試行、キュー、状態マシ
 - Issue の実装が PR の head へ push されている。
 - 現在の PR head で必須の検証がすべて成功している。
 - PR が存在し、Draft のままである。
-- 現在の PR head が、Review スキルによる最新の検証済み LGTM レビュー（正本に定める範囲での再チェック時の最新 head レビューを含む）の対象コミットに一致し、Blocker がない。
+- 現在の PR head が、Review スキルによる最新の検証済み LGTM レビュー（再チェック手順で定める範囲での最新 head レビューを含む）の対象コミットに一致し、Blocker がない。
 - PR 本文とコミットメッセージが、Kickoff gate で対象 PR 向けに決定したクローズキーワード方針に従っている。
 - 必須のレビュー修正が残っていない。
 - **`ui-tester` を指定した場合だけ**、担当したすべての項目について、現在の PR head で pass が確認されたか、未検証の理由とともに unverified として報告されている。さらに、現在の head で pass となった項目には、現在の head を指す PR 本文の証跡節に証拠が添付されており、本文を読み直して確認している（[ui-tester verification](#ui-tester-verification)）。この条件はレビューの LGTM 条件に追加するもので、置き換えではない。
 - Kickoff gate でこの PR にリポジトリ規約由来の証跡が必要だと判定した場合、現在の head を指す PR 本文の証跡節に、必須項目を証明する証拠が添付されており、本文を読み直して確認している（[_docs/pr-evidence.md](../_docs/pr-evidence.md) の完了ゲート）。`ui-tester` を除外した場合は、証跡なしで完了せず `blocked` として理由を報告している。
 - 人間レビュー用サマリが必要な場合、現在の head を指す行頭の `pi:human-brief` マーカーが 1 対だけ本文にあり、参照されたメディアが添付されていることを `pr.read` で確認している。コード Span や引用はマーカーとして数えない。サマリは証跡ではないため、証跡節の条件を置き換えない。
-- 最新の再チェックで `Resolved` に分類された全スレッドが、返信確認と軽量チェック後に Resolve 済みである（このワークフローの auto-resolve）。`Partial`、`Unresolved`、`Unknown`、ほかの投稿者のスレッド、ユーザー判断待ちの議論は開いたままにする。
+- 最新の再チェックで `Resolved` に分類された全スレッドが、返信確認と最小限の確認の後に Resolve 済みである（このワークフローの auto-resolve）。`Partial`、`Unresolved`、`Unknown`、ほかの投稿者のスレッド、ユーザー判断待ちの議論は開いたままにする。
 - 実行に含めた `ui-tester` のうち、起動したが一度も委譲しなかったペインは `herdr pane close <pane-id>` で閉じ、[Completion cleanup](references/ui-tester-role.md#completion-cleanup) の 1 行を報告している。委譲を受けたすべてのペインは開いたままにする。
 
-会話の Resolve は Review スキルの方針を正本とし、その再チェック参照（`references/recheck.md`）に従う。ワークフロー外では Resolve に明示指示が必要。ワークフロー内の修正→再チェックでは auto-resolve を委譲する。再チェックに workflow コンテキストの auto-resolve 指定を付け、検証済み LGTM の後で、`Resolved` に分類されたスレッドをレビュアー、または引き継ぎを受けた orchestrator が、報告された検証済み対象集合に基づいて Resolve する。各 Resolve は、再チェック正本が要求する返信確認・軽量チェックを行い、`review-threads.read` で `resolved=true` を再確認する。最新の再チェックで `Resolved` と分類されなかったスレッドは開いたままにする。検証済み LGTM だけでスレッドが自動 Resolve されることはない。PR を自動で Ready にしたり、上記未使用の `ui-tester` 以外のペインを閉じたり、PR をマージしたり、Issue をクローズしたりしない。
+会話の Resolve は Review スキルの方針に従い、その再チェック手順（`references/recheck.md`）を基準とする。ワークフロー外では Resolve に明示指示が必要。ワークフロー内の修正→再チェックでは auto-resolve を委譲する。再チェックにワークフロー実行時の auto-resolve 指定を付け、検証済み LGTM の後で、`Resolved` に分類されたスレッドをレビュアー、または引き継ぎを受けた orchestrator が、報告された検証済み対象一覧に基づいて Resolve する。各 Resolve は、再チェック手順が求める返信確認と最小限の確認を行い、`review-threads.read` で `resolved=true` を再確認する。最新の再チェックで `Resolved` と分類されなかったスレッドは開いたままにする。検証済み LGTM だけでスレッドが自動 Resolve されることはない。PR を自動で Ready にしたり、上記未使用の `ui-tester` 以外のペインを閉じたり、PR をマージしたり、Issue をクローズしたりしない。
 
 未使用の `ui-tester` ペインは、完了が確認できてから `herdr pane close <pane-id>` で閉じる。このワークフローが作成し、一度も委譲していないペインだけを閉じ、その結果を 1 行で報告する。ユーザーが作成したペイン、委譲を受けたペイン、実行が失敗または完了前に停止した場合のすべてのペインは残す。これがワークフローによる唯一の自動ペインクローズであり、委譲済みペインまで閉じる可能性のある `herdr tab close` や `herdr workspace close` は使わない。
 
