@@ -2941,7 +2941,7 @@ setup_markdown_fixture() {
   cp "$HERDR_DIR/../herdr-issue-pr-workflow/SKILL.md" "$MARKDOWN_FIXTURE_ROOT/herdr-issue-pr-workflow/SKILL.md"
   cp "$HERDR_DIR/../herdr-issue-pr-workflow/references/kickoff-task-template.md" \
     "$MARKDOWN_FIXTURE_ROOT/herdr-issue-pr-workflow/references/kickoff-task-template.md"
-  cp "$HERDR_DIR/../_docs/pi-development.md" "$MARKDOWN_FIXTURE_ROOT/_docs/pi-development.md"
+  cp "$HERDR_DIR"/../_docs/{pi-development,skill-distribution}.md "$MARKDOWN_FIXTURE_ROOT/_docs/"
 }
 
 replace_in_file() {
