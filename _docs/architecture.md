@@ -95,6 +95,13 @@ Never point a pin at a floating tag such as `@v4`: the tag can be moved to anoth
 
 This policy covers `uses:` references only. Runner images (`runs-on`), container images, and tools installed inside a `run:` step are out of scope, and a reusable workflow caller would keep its own pinned ref. There are none of the latter in this repository today.
 
+## Tests outside CI
+
+CI is hermetic: a fake `herdr`, no network, no credentials, and no dependence on how long the machine takes. A fake written from the same understanding as the script can only show that the two agree, so two checks that CI cannot run exist next to the suite. Neither is a required check, and `contract-tests` never calls them.
+
+- `herdr/tests/smoke.sh --spec <spec>` runs one lap against a real Herdr: it starts an isolated named session with a throwaway workspace and a parent and a child pane, launches a real agent in each with `start-agent.sh`, then delegates, collects and returns a result with `parent-delegate-async.sh`, `parent-collect-result.sh` and `child-return-result.sh`. It spends a few real model turns, so run it by hand or from a nightly job, and after a change to how the scripts call or read the `herdr` CLI. It records every command with its output and exit status and keeps that transcript when a check fails; its header documents the options.
+- `herdr/tests/run.sh --realtime` runs the few checks whose subject is the wall clock itself. Everything else about deadlines is checked on a virtual clock (`vclock_new` in `run.sh`), and a process is waited for by its state rather than for a fixed time, so the hermetic run does not flake on a slow machine.
+
 ## Design constraints
 
 - Keep `SKILL.md` minimal. Put deterministic validation and tool constraints in scripts or schemas.

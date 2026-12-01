@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
+# Hermetic suite for the Herdr scripts: a fake herdr, a fake claude and a fake
+# ps, no network, no credentials, and no dependence on how long the machine
+# takes. A deadline is reached through the virtual clock below (vclock_new), not
+# by waiting for it, and a process is waited for by its state, not by an amount
+# of time.
+#
+#   run.sh             every hermetic test (what CI runs)
+#   run.sh --realtime  the few checks whose subject is the wall clock itself:
+#                      the real `timeout` cutting a slow call, a record that
+#                      appears while the launcher is polling, and the collector's
+#                      once-a-second look at a child that has not started. They
+#                      take seconds and depend on elapsed time, so CI does not
+#                      run them; run them by hand or from a nightly job.
+#
+# A real Herdr is exercised by smoke.sh, which needs a server and a real agent.
 set -euo pipefail
 set -E
+
+case "${1:-}" in
+  '') suite=hermetic ;;
+  --realtime) suite=realtime ;;
+  *) printf 'Usage: %s [--realtime]\n' "$0" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { printf 'Usage: %s [--realtime]\n' "$0" >&2; exit 2; }
 
 # A failing assertion reports which test, which line, and which command failed.
 # Assertions that `!` or `||` would exempt from errexit go through the refute
@@ -497,6 +519,65 @@ cat "${HERDR_TEST_TRUST_PS_LINES:-/dev/null}" 2>/dev/null
 MOCK
 chmod +x "$MOCK_BIN/ps"
 
+# Virtual clock. The launcher reads the time with `date +%s%3N`, waits with
+# `sleep`, and bounds a call with `timeout`; these three stand-ins keep one
+# millisecond counter in the file named by $HERDR_TEST_VCLOCK, so a sleep
+# advances it at once, `date` reports it, and `timeout` stops a command whose
+# own sleeps carried the counter past its limit. Every read of the time costs
+# one millisecond, so a loop that stopped sleeping still reaches its deadline
+# and fails instead of spinning forever. Without $HERDR_TEST_VCLOCK each one
+# runs the real tool, found before this directory shadows it.
+HERDR_TEST_REAL_DATE="$(command -v date)"
+HERDR_TEST_REAL_SLEEP="$(command -v sleep)"
+HERDR_TEST_REAL_TIMEOUT="$(command -v timeout)"
+export HERDR_TEST_REAL_DATE HERDR_TEST_REAL_SLEEP HERDR_TEST_REAL_TIMEOUT
+
+cat > "$MOCK_BIN/date" <<'MOCK'
+#!/usr/bin/env bash
+if [ -n "${HERDR_TEST_VCLOCK:-}" ] && [ "${1:-}" = '+%s%3N' ]; then
+  now_ms="$(<"$HERDR_TEST_VCLOCK")"
+  printf '%s\n' "$((now_ms + 1))" > "$HERDR_TEST_VCLOCK"
+  printf '%s\n' "$now_ms"
+  exit 0
+fi
+exec "$HERDR_TEST_REAL_DATE" "$@"
+MOCK
+cat > "$MOCK_BIN/sleep" <<'MOCK'
+#!/usr/bin/env bash
+if [ -n "${HERDR_TEST_VCLOCK:-}" ]; then
+  advance_ms="$(awk -v seconds="${1:-0}" 'BEGIN { printf "%d", seconds * 1000 + 0.5 }')"
+  now_ms="$(<"$HERDR_TEST_VCLOCK")"
+  printf '%s\n' "$((now_ms + advance_ms))" > "$HERDR_TEST_VCLOCK"
+  exit 0
+fi
+exec "$HERDR_TEST_REAL_SLEEP" "$@"
+MOCK
+cat > "$MOCK_BIN/timeout" <<'MOCK'
+#!/usr/bin/env bash
+[ -n "${HERDR_TEST_VCLOCK:-}" ] || exec "$HERDR_TEST_REAL_TIMEOUT" "$@"
+limit="$1"
+shift
+# The limit each bounded call was given, for tests that pin the budget.
+printf '%s\n' "$limit" >> "$HERDR_TEST_TIMEOUTS"
+limit_ms="$(awk -v seconds="$limit" 'BEGIN { printf "%d", seconds * 1000 + 0.5 }')"
+started_ms="$(<"$HERDR_TEST_VCLOCK")"
+output="$(mktemp)"
+status=0
+"$@" > "$output" || status=$?
+now_ms="$(<"$HERDR_TEST_VCLOCK")"
+if [ "$((now_ms - started_ms))" -gt "$limit_ms" ]; then
+  # Killed at the limit: the time stops there and what it had not printed yet
+  # is lost, as with the real tool.
+  printf '%s\n' "$((started_ms + limit_ms))" > "$HERDR_TEST_VCLOCK"
+  rm -f "$output"
+  exit 124
+fi
+cat "$output"
+rm -f "$output"
+exit "$status"
+MOCK
+chmod +x "$MOCK_BIN/date" "$MOCK_BIN/sleep" "$MOCK_BIN/timeout"
+
 export PATH="$MOCK_BIN:$PATH"
 export HERDR_ENV=1
 export HERDR_WORKSPACE_ID=wG
@@ -512,6 +593,7 @@ export HERDR_TEST_AGENT_GETS="$MOCK_LOG/agent-gets"
 export HERDR_TEST_AGENT_GET_COUNT="$MOCK_LOG/agent-get-count"
 export HERDR_TEST_AGENT_READ="$MOCK_LOG/agent-read"
 export HERDR_TEST_AGENT_READS="$MOCK_LOG/agent-reads"
+export HERDR_TEST_TIMEOUTS="$MOCK_LOG/timeouts"
 export HERDR_TEST_CLAUDE_CALLS="$MOCK_LOG/claude-calls"
 # The fake `ps` reads this file: one `<pid>\t<uid>\t<command line>` line per
 # process the test wants the trust writer to see.
@@ -734,8 +816,25 @@ assert_file_eq() {
   assert_equal "$expected" "$(<"$file")" "$file"
 }
 
+# timeout_ms_of_call <n>: the limit the n-th bounded call was given, in whole
+# milliseconds (the `timeout` stand-in logs seconds).
+timeout_ms_of_call() {
+  awk -v line="$1" 'NR == line { printf "%d", $1 * 1000 + 0.5 }' "$HERDR_TEST_TIMEOUTS"
+}
+
+# vclock_new: prints the path of a fresh virtual clock file. Set it as
+# HERDR_TEST_VCLOCK for one command, and the date, sleep and timeout stand-ins
+# above keep that command's time instead of the machine's.
+vclock_new() {
+  local clock
+  clock="$(mktemp "$TEST_TMP/vclock-XXXXXX")"
+  printf '%s\n' 1700000000000 > "$clock"
+  printf '%s' "$clock"
+}
+
 reset_logs() {
   : > "$HERDR_TEST_CALLS"
+  : > "$HERDR_TEST_TIMEOUTS"
   : > "$HERDR_TEST_STARTS"
   : > "$HERDR_TEST_WAITS"
   : > "$HERDR_TEST_RENAMES"
@@ -1372,16 +1471,17 @@ collect_waits_for_completion() {
   HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 4 'collect-pending: timeout'
   assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
-  # A child that has not started is looked at once a second, not in a tight
-  # loop, and `agent wait` (which matches its idle state at once) is not used.
+  # A child that has not started is pending when the budget ends, and `agent
+  # wait` (which matches its idle state at once) is not used. One look at the
+  # child spends a 1ms budget on any machine, so the outcome does not depend on
+  # how much time passes; `run.sh --realtime` checks the once-a-second cadence.
   reset_logs
   collect_agent idle 100 null > "$HERDR_TEST_AGENT_GETS"
-  collect_run --wait 1500 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_run --wait 1 task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 4 'collect-pending: timeout'
   [ ! -s "$HERDR_TEST_WAITS" ]
   agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS" || true)"
-  assert_at_least 2 "$agent_gets" 'agent gets'
-  assert_at_most 5 "$agent_gets" 'agent gets'
+  assert_at_least 1 "$agent_gets" 'agent gets'
   # A turn that finishes as the wait expires is still collected: the state is
   # read once more before a timeout is reported.
   reset_logs
@@ -2234,10 +2334,13 @@ shared_launcher_pi_effective() {
   done
 
   # An unusable agent_session and a record that never appears stop as well.
+  # From here on the launcher runs on a virtual clock (vclock_new): its own
+  # sleeps carry it to the deadline, so how long the machine takes, and how
+  # many phases of the one budget it spends first, cannot change the outcome.
   for kind in id empty missing; do
     reset_logs
     set +e
-    err="$(HERDR_TEST_PI_SESSION_KIND="$kind" "$LAUNCHER" wB:p2 impl --harness pi \
+    err="$(HERDR_TEST_VCLOCK="$(vclock_new)" HERDR_TEST_PI_SESSION_KIND="$kind" "$LAUNCHER" wB:p2 impl --harness pi \
       --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
     rc=$?
     set -e
@@ -2246,15 +2349,15 @@ shared_launcher_pi_effective() {
     refute_stdin "$kind: an unusable agent_session stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
-  # The deadline is not what these two cases test: only the record content is.
-  # One budget covers the path lookup, the startup prompt, and the record read,
-  # so a starved machine can spend it before the read and stop with the path or
-  # prompt message instead. The margin keeps the read the phase that expires.
+  # The deadline is not what these cases test: only the record content is. One
+  # budget covers the path lookup, the startup prompt, and the record read; on
+  # the virtual clock the first two spend none of it, so the read is always the
+  # phase that expires.
   for mode in empty partial no-write; do
     reset_logs
     set +e
-    err="$(HERDR_TEST_PI_SESSION_MODE="$mode" "$LAUNCHER" wB:p2 impl --harness pi \
-      --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2500 2>&1 >/dev/null)"
+    err="$(HERDR_TEST_VCLOCK="$(vclock_new)" HERDR_TEST_PI_SESSION_MODE="$mode" "$LAUNCHER" wB:p2 impl --harness pi \
+      --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
     rc=$?
     set -e
     assert_status 1 "$rc"
@@ -2264,7 +2367,7 @@ shared_launcher_pi_effective() {
   reset_logs
   set +e
   err="$(HERDR_TEST_PI_SESSION_MODE=invalid "$LAUNCHER" wB:p2 impl --harness pi \
-    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2500 2>&1 >/dev/null)"
+    --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
   assert_status 1 "$rc"
@@ -2343,35 +2446,40 @@ shared_launcher_pi_effective() {
   refute_stdin 'a custom message before the initial values stops the read' '^effective: ' <<< "$err"
 
   # One deadline covers the path lookup, the probe, and the record. The
-  # bounded call itself must stop at the deadline, not after a slow IPC reply.
+  # bounded call itself must stop at the deadline, not after a slow IPC reply:
+  # a lookup that would take 1.45s of a 1000ms budget is given the budget (less
+  # the millisecond the launcher spent reading the clock), and the launch stops
+  # in the phase that spent it.
   reset_logs
   set +e
-  err="$(HERDR_TEST_PI_SESSION_PATH_DELAY=1.45 "$LAUNCHER" wB:p2 impl --harness pi \
+  err="$(HERDR_TEST_VCLOCK="$(vclock_new)" HERDR_TEST_PI_SESSION_PATH_DELAY=1.45 "$LAUNCHER" wB:p2 impl --harness pi \
     --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
   rc=$?
   set -e
   assert_status 1 "$rc"
+  grep -Fq 'did not report a usable agent_session path within 1000ms' <<< "$err"
   refute_stdin 'the path lookup and the probe share one deadline' '^effective: ' <<< "$err"
+  assert_number 1 "$(wc -l < "$HERDR_TEST_TIMEOUTS")" 'bounded calls'
+  assert_at_most 1000 "$(timeout_ms_of_call 1)" 'the lookup is bounded by the budget'
+  assert_at_least 900 "$(timeout_ms_of_call 1)" 'the lookup is bounded by the whole budget'
 
+  # The probe gets what the lookup left: 0.2s of the budget is gone, so the
+  # startup prompt is bounded to what remains (about 0.8s) and a record that
+  # needs 2.0s to appear stops the launch in the prompt phase, without
+  # reporting effective values.
   reset_logs
   set +e
-  err="$(HERDR_TEST_PI_SESSION_PATH_DELAY=0.2 HERDR_TEST_PI_SESSION_MODE=on-prompt-late \
+  err="$(HERDR_TEST_VCLOCK="$(vclock_new)" HERDR_TEST_PI_SESSION_PATH_DELAY=0.2 HERDR_TEST_PI_SESSION_MODE=on-prompt-late \
     HERDR_TEST_PI_SESSION_LATE_DELAY=2.0 "$LAUNCHER" wB:p2 impl --harness pi \
     --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
   rc=$?
   set -e
   assert_status 1 "$rc"
-  # One deadline covers the three phases, so any of them may be the one that
-  # expires; what this case pins is that the launch stops without reporting
-  # effective values.
-  grep -Eq 'could not be prompted|did not appear|did not report model and thinking values|did not report a usable agent_session path' <<< "$err"
+  grep -Fq 'could not be prompted to write its startup record within the remaining time' <<< "$err"
   refute_stdin 'a record that appears after the deadline stops the launch' '^effective: ' <<< "$err"
-
-  # A record written shortly after readiness is still read within the bound.
-  reset_logs
-  err="$(HERDR_TEST_PI_SESSION_MODE=late "$LAUNCHER" wB:p2 impl --harness pi \
-    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2000 2>&1 >/dev/null)"
-  grep -Fqx 'effective: harness=pi provider=openai-codex model=gpt-6.2-sol effort=- thinking=max permission_requested=- requested=pi:openai-codex/gpt-6.2-sol/max' <<< "$err"
+  assert_number 2 "$(wc -l < "$HERDR_TEST_TIMEOUTS")" 'bounded calls'
+  assert_at_most 800 "$(timeout_ms_of_call 2)" 'the prompt is bounded by what the lookup left'
+  assert_at_least 700 "$(timeout_ms_of_call 2)" 'the prompt is bounded by what the lookup left'
 }
 
 shared_launcher_claude_preflight() {
@@ -2606,7 +2714,7 @@ shared_launcher_claude_verification() {
   # No write within the bounded wait stops the start and keeps the pane.
   reset_logs
   set +e
-  err="$(CLAUDE_CONFIG_DIR="$CLAUDE_EXPLICIT_CONFIG_DIR" HERDR_TEST_PANE_CWD="$CLAUDE_TRUSTED_DIR" \
+  err="$(HERDR_TEST_VCLOCK="$(vclock_new)" CLAUDE_CONFIG_DIR="$CLAUDE_EXPLICIT_CONFIG_DIR" HERDR_TEST_PANE_CWD="$CLAUDE_TRUSTED_DIR" \
     HERDR_TEST_STATUSLINE=none "$LAUNCHER" wB:p2 review --harness claude \
     --model claude-haiku-5-5 --effort high --permission-mode auto --probe-timeout 300 2>&1 >/dev/null)"
   rc=$?
@@ -2620,7 +2728,7 @@ shared_launcher_claude_verification() {
   # A record from another launch in the same pane is never read as this one's.
   reset_logs
   set +e
-  err="$(CLAUDE_CONFIG_DIR="$CLAUDE_EXPLICIT_CONFIG_DIR" HERDR_TEST_PANE_CWD="$CLAUDE_TRUSTED_DIR" \
+  err="$(HERDR_TEST_VCLOCK="$(vclock_new)" CLAUDE_CONFIG_DIR="$CLAUDE_EXPLICIT_CONFIG_DIR" HERDR_TEST_PANE_CWD="$CLAUDE_TRUSTED_DIR" \
     HERDR_TEST_STATUSLINE=stale-nonce "$LAUNCHER" wB:p2 review --harness claude \
     --model claude-haiku-5-5 --effort high --permission-mode auto --probe-timeout 300 2>&1 >/dev/null)"
   rc=$?
@@ -3164,6 +3272,24 @@ trust_approved() { # <config-directory> <target>
   assert_equal 'true' "$(jq -r --arg path "$2" '.projects[$path].hasTrustDialogAccepted' "$1/.claude.json")"
 }
 
+# wait_for_claude_process <pid>: returns once `exec -a claude <real sleep> 60`
+# has replaced the shell, so the process table and the fake ps agree. The real
+# sleep is named because `sleep` itself resolves to the virtual-clock stand-in. It waits for
+# that state; the loop bound only turns a process that never starts into a
+# failure instead of a hang.
+wait_for_claude_process() {
+  local pid="$1" attempts=0 command_line
+  while [ "$attempts" -lt 1000 ]; do
+    command_line="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" || command_line=''
+    if [ "$command_line" = 'claude 60 ' ]; then
+      return 0
+    fi
+    attempts=$((attempts + 1))
+    sleep 0.01
+  done
+  fail "process $pid never became claude 60"
+}
+
 run_trust() { # <command...>; sets trust_out and trust_rc
   local rc=0
   set +e
@@ -3383,10 +3509,10 @@ claude_trust_write_conditions() {
   # A claude process sharing the state file blocks the write, and the same
   # command succeeds once it exits. The fake `ps` reports exactly this process.
   config="$(trust_config running "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}}}")"
-  CLAUDE_CONFIG_DIR="$config" bash -c 'exec -a claude sleep 60' &
+  CLAUDE_CONFIG_DIR="$config" bash -c 'exec -a claude "$HERDR_TEST_REAL_SLEEP" 60' &
   pid=$!
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
-  sleep 0.3
+  wait_for_claude_process "$pid"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
   assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-running' <<< "$trust_out"
@@ -3400,10 +3526,10 @@ claude_trust_write_conditions() {
 
   # A claude process with another state file is not a conflict.
   config="$(trust_config unrelated "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}}}")"
-  CLAUDE_CONFIG_DIR="$TEST_TMP/trust-other-running" bash -c 'exec -a claude sleep 60' &
+  CLAUDE_CONFIG_DIR="$TEST_TMP/trust-other-running" bash -c 'exec -a claude "$HERDR_TEST_REAL_SLEEP" 60' &
   pid=$!
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
-  sleep 0.3
+  wait_for_claude_process "$pid"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -3428,10 +3554,10 @@ claude_trust_write_conditions() {
   mkdir -p "$home"
   printf '{"projects":{"%s":{"hasTrustDialogAccepted":false}}}\n' "$target" > "$home/.claude.json"
   chmod 600 "$home/.claude.json"
-  env -u CLAUDE_CONFIG_DIR HOME="$home" bash -c 'exec -a claude sleep 60' &
+  env -u CLAUDE_CONFIG_DIR HOME="$home" bash -c 'exec -a claude "$HERDR_TEST_REAL_SLEEP" 60' &
   pid=$!
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
-  sleep 0.3
+  wait_for_claude_process "$pid"
   run_trust env CLAUDE_CONFIG_DIR="$home" "$TRUST_SCRIPT" "$target"
   assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-running' <<< "$trust_out"
@@ -3454,10 +3580,10 @@ claude_trust_write_conditions() {
   mkdir -p "$relative_a/config" "$relative_b"
   printf '{"projects":{"%s":{"hasTrustDialogAccepted":false}}}\n' "$target" > "$relative_a/config/.claude.json"
   ( cd "$relative_a" && exec env -u CLAUDE_CONFIG_DIR CLAUDE_CONFIG_DIR=config \
-      bash -c 'exec -a claude sleep 60' ) &
+      bash -c 'exec -a claude "$HERDR_TEST_REAL_SLEEP" 60' ) &
   pid=$!
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
-  sleep 0.3
+  wait_for_claude_process "$pid"
   relative_rc=0
   ( cd "$relative_b" && CLAUDE_CONFIG_DIR="$relative_a/config" "$TRUST_SCRIPT" "$target" \
       > "$TEST_TMP/trust-relative.out" 2>&1 ) || relative_rc=$?
@@ -3856,11 +3982,78 @@ assertions_are_enforced() {
   grep -Fq "$bad_fixture matched Infinity" <<< "$err"
 }
 
+# ---------------------------------------------------------------------------
+# Real-time checks (`run.sh --realtime`). Their subject is the machine's own
+# clock: they start real sleeps and the real `timeout`, so how long they take is
+# part of what they observe. Everything else about the same behavior is covered
+# above on the virtual clock.
+# ---------------------------------------------------------------------------
+
+realtime_launcher_deadlines() {
+  local err rc
+
+  # The real `timeout` cuts a pane lookup that takes longer than the budget.
+  reset_logs
+  set +e
+  err="$(HERDR_TEST_PI_SESSION_PATH_DELAY=1.45 "$LAUNCHER" wB:p2 impl --harness pi \
+    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'did not report a usable agent_session path within 1000ms' <<< "$err"
+  refute_stdin 'the path lookup and the probe share one deadline' '^effective: ' <<< "$err"
+
+  # One deadline covers the three phases, so on a real clock any of them may be
+  # the one that expires; what this case pins is that the launch stops without
+  # reporting effective values.
+  reset_logs
+  set +e
+  err="$(HERDR_TEST_PI_SESSION_PATH_DELAY=0.2 HERDR_TEST_PI_SESSION_MODE=on-prompt-late \
+    HERDR_TEST_PI_SESSION_LATE_DELAY=2.0 "$LAUNCHER" wB:p2 impl --harness pi \
+    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Eq 'could not be prompted|did not appear|did not report model and thinking values|did not report a usable agent_session path' <<< "$err"
+  refute_stdin 'a record that appears after the deadline stops the launch' '^effective: ' <<< "$err"
+
+  # A record written while the launcher is polling is still read within the bound.
+  reset_logs
+  err="$(HERDR_TEST_PI_SESSION_MODE=late "$LAUNCHER" wB:p2 impl --harness pi \
+    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2000 2>&1 >/dev/null)"
+  grep -Fqx 'effective: harness=pi provider=openai-codex model=gpt-6.2-sol effort=- thinking=max permission_requested=- requested=pi:openai-codex/gpt-6.2-sol/max' <<< "$err"
+}
+
+realtime_collect_poll_cadence() {
+  local agent_gets
+  # A child that has not started is looked at once a second, not in a tight
+  # loop, and `agent wait` (which matches its idle state at once) is not used.
+  reset_logs
+  collect_agent idle 100 null > "$HERDR_TEST_AGENT_GETS"
+  collect_run --wait 1500 task-7 wG:p2 "$COLLECT_BASELINE"
+  collect_expect 4 'collect-pending: timeout'
+  [ ! -s "$HERDR_TEST_WAITS" ]
+  agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS" || true)"
+  assert_at_least 2 "$agent_gets" 'agent gets'
+  assert_at_most 5 "$agent_gets" 'agent gets'
+}
+
 run_test() {
   current_test="$1"
   "$1"
   pass "$1"
 }
+
+if [ "$suite" = realtime ]; then
+  run_test realtime_launcher_deadlines
+  run_test realtime_collect_poll_cadence
+  [ "$pass_count" -eq 2 ] || {
+    printf 'FAIL: expected 2 real-time tests, got %s\n' "$pass_count" >&2
+    exit 1
+  }
+  printf 'PASS: %s Herdr real-time tests\n' "$pass_count"
+  exit 0
+fi
 
 expected_count=56
 
