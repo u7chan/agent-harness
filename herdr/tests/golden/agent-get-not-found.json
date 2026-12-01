@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "agent_not_found",
+    "message": "agent target smoke-nosuch not found"
+  },
+  "id": "cli:agent:get"
+}

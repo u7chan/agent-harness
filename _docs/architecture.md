@@ -102,6 +102,8 @@ CI is hermetic: a fake `herdr`, no network, no credentials, and no dependence on
 - `herdr/tests/smoke.sh --spec <spec>` runs one lap against a real Herdr: it starts an isolated named session with a throwaway workspace and a parent and a child pane, launches a real agent in each with `start-agent.sh`, then delegates, collects and returns a result with `parent-delegate-async.sh`, `parent-collect-result.sh` and `child-return-result.sh`. It spends a few real model turns, so run it by hand or from a nightly job, and after a change to how the scripts call or read the `herdr` CLI. It records every command with its output and exit status and keeps that transcript when a check fails; its header documents the options.
 - `herdr/tests/run.sh --realtime` runs the few checks whose subject is the wall clock itself. Everything else about deadlines is checked on a virtual clock (`vclock_new` in `run.sh`), and a process is waited for by its state rather than for a fixed time, so the hermetic run does not flake on a slow machine.
 
+The fake `herdr` in `run.sh` is written from the same understanding as the scripts, so it is held against recorded real output instead: `herdr/tests/golden/` keeps what a real Herdr sent, `run.sh` fails when the fake invents a field or names a response differently, and also when a script reads a field the recorded output lacks. The files are committed and the check is hermetic, so CI runs it; `smoke.sh --record` re-records them (see `herdr/tests/golden/README.md`). The first recording found a defect the fake had hidden: a real server reports an error as JSON on stderr, which the collector did not read.
+
 ## Design constraints
 
 - Keep `SKILL.md` minimal. Put deterministic validation and tool constraints in scripts or schemas.

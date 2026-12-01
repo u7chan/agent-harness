@@ -152,7 +152,10 @@ def herdr(*args, timeout=CALL_TIMEOUT_SECONDS):
         error("herdr did not answer in time")
     except OSError:
         error("herdr could not be run")
-    return done.returncode, done.stdout
+    # A server error is JSON on stderr with stdout empty and exit status 1, so a
+    # failed call hands back whichever stream holds the text; a caller that
+    # reads the error code (the `agent wait` timeout) would see nothing else.
+    return done.returncode, (done.stdout if done.returncode == 0 else done.stdout or done.stderr)
 
 
 def same(left, right):
