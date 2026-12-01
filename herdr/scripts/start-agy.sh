@@ -158,7 +158,7 @@ case "$args_state" in
     refuse_trust '--settings は複数回指定できません（duplicate-settings）。'
     ;;
   unparseable-args)
-    refuse_trust 'agy の引数を安全に解析できません（未知のフラグまたは値不足: unparseable-args）。'
+    refuse_trust 'agy の引数を安全に解析できません（サブコマンド・位置引数・未知フラグ・値不足は非対応: unparseable-args）。'
     ;;
   *)
     fail "unexpected argument inspection state: ${args_state}"

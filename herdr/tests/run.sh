@@ -3977,12 +3977,17 @@ agy_trust_library_contracts() {
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args -dangerously-skip-permissions)"
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args --dangerously-skip-permissions=true)"
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args -dangerously-skip-permissions=true)"
-    assert_equal 'ok' "$(agy_trust_inspect_args -- --settings '{}' --dangerously-skip-permissions)"
-    assert_equal 'ok' "$(agy_trust_inspect_args --sandbox -- --settings '{}' --dangerously-skip-permissions)"
+    assert_equal 'ok' "$(agy_trust_inspect_args --sandbox --)"
+    assert_equal 'ok' "$(agy_trust_inspect_args -i '--settings')"
     assert_equal 'has-settings' "$(agy_trust_inspect_args --model -- --settings='{}')"
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args --model -- --dangerously-skip-permissions)"
     assert_equal 'unparseable-args' "$(agy_trust_inspect_args --unknown-flag -- --settings='{}')"
     assert_equal 'unparseable-args' "$(agy_trust_inspect_args --model)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args acp --sandbox=not-bool)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args acp --dangerously-skip-permissions)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args --sandbox acp --dangerously-skip-permissions)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args -- acp --dangerously-skip-permissions)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args -- --settings '{}' --dangerously-skip-permissions)"
     assert_equal 'multiline-arg' "$(agy_trust_inspect_args --model $'line1\nline2')"
   )
 }
@@ -4267,10 +4272,21 @@ agy_launcher_safety_and_collisions() {
     "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --model
   [ ! -s "$HERDR_TEST_STARTS" ]
 
-  # A boolean flag followed by `--` really terminates flags, so launch succeeds.
+  # Subcommands (before or after flags or `--`) are refused even on an
+  # already-trusted workspace, because subcommands use a separate flag parser.
+  reset_logs
+  expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- acp --sandbox=not-bool
+  expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --sandbox acp --dangerously-skip-permissions
+  expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- -- acp --dangerously-skip-permissions
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # Known interactive flags (including value-taking `-i`) still launch cleanly.
   reset_logs
   ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
-    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --sandbox -- --settings='{}' 2>/dev/null
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --sandbox -i '--settings' 2>/dev/null
   grep -Fq -- '--settings' "$HERDR_TEST_STARTS"
 
   # Dangling or duplicate --settings is rejected before launch.
@@ -4296,6 +4312,8 @@ agy_launcher_safety_and_collisions() {
     "$AGY_LAUNCHER" wG:p2 agy-1 -- -dangerously-skip-permissions=true
   expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
     "$AGY_LAUNCHER" wG:p2 agy-1 -- --model $'bad\nline'
+  expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 -- acp --sandbox=not-bool
   [ ! -s "$HERDR_TEST_STARTS" ]
 
   # Delegation scope is enforced: self-pane and unrelated workspace fail with 3.
@@ -4440,17 +4458,36 @@ MOCK
   )
   assert_file_eq '--sandbox' "$log"
 
-  # --settings appearing after `--` is positional, so injection still happens.
+  # Subcommands after flags or `--` pass through without injecting --settings.
   (
     export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
     # shellcheck disable=SC1090
     source "$wrapper_file"
     cd "$wt_root"
-    agy -- --settings
+    agy --sandbox acp --help
+  )
+  assert_file_eq $'--sandbox\nacp\n--help' "$log"
+
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$wt_root"
+    agy -- acp --help
+  )
+  assert_file_eq $'--\nacp\n--help' "$log"
+
+  # Value-taking `-i` with a prompt value still receives --settings.
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$wt_root"
+    agy -i '--settings'
   )
   assert_equal '--settings' "$(sed -n '1p' "$log")"
   assert_equal "$wt_root" "$(jq -r '.trustedWorkspaces[0]' <<< "$(sed -n '2p' "$log")")"
-  assert_equal '--' "$(sed -n '3p' "$log")"
+  assert_equal '-i' "$(sed -n '3p' "$log")"
   assert_equal '--settings' "$(sed -n '4p' "$log")"
 
   # A value-taking flag consuming `--` must not hide a following --settings, and

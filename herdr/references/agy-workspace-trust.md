@@ -46,7 +46,7 @@ Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) 
    - `<pane-id>`、`<agent-name>`、`--timeout`（1〜300000 ms、既定 60000）を検証する。
    - `--trust-under` に指定された全ルートを先に `realpath -e` で正規化し、存在しないディレクトリ、末尾 LF を含む制御文字付きパス、`/` を拒否する。
    - `--` 以降の `<agy-args>` に改行（CR/LF）が含まれる場合は起動前に拒否する（`herdr agent start` は複数行引数を拒否する）。
-   - `<agy-args>` は `agy` の Go `flag` 引数消費規則（値付きフラグと真偽フラグの区別、単一ハイフン形式）に沿って走査する。値付きフラグの直後の `--` は値として消費し、後続フラグの検査をスキップしない。未知のフラグや値不足など消費規則を確定できない形は `unparseable-args` として起動前に拒否する。
+   - `<agy-args>` は `agy` の Go `flag` 引数消費規則（値付きフラグと真偽フラグの区別、単一ハイフン形式）に沿って走査する。値付きフラグの直後の `--` は値として消費し、後続フラグの検査をスキップしない。対話起動用ランチャーのため、サブコマンド（`acp` 等、フラグや `--` の後ろに現れる場合を含む）・位置引数・未知フラグ・値不足は `unparseable-args` として起動前に拒否する。
    - `--dangerously-skip-permissions`（単一ハイフン `-dangerously-skip-permissions` や `=*` 形式を含む）は常に拒否する。
    - 値の欠落・空の `--settings` や複数回の `--settings`（`-settings` 形式を含む）は拒否する。
 2. **Caller pinning と委譲スコープ**:
@@ -86,7 +86,7 @@ Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) 
 
 - 許可する親ディレクトリを明示的な配列に限定し、`/` や全ディレクトリを対象にしない。
 - シンボリックリンク解決（`realpath -e`）は末尾 LF を失わないよう終端センチネル付きで取得し、制御文字を含む実パスを除外したうえでパスセグメント境界で判定する。
-- `agy` の引数消費規則（値付きフラグが直後の `--` を値として消費する点を含む）に沿って走査し、`--settings`（`-settings`、`--settings=*`、`-settings=*` を含む）、ヘルプ（`-h`/`--help`）、サブコマンド実行時、および未知フラグや値不足など消費規則を確定できない場合は何も付与せずそのまま `command agy` へ渡す。
+- `agy` の引数消費規則（値付きフラグが直後の `--` を値として消費する点を含む）に沿って走査し、`--settings`（`-settings`、`--settings=*`、`-settings=*` を含む）、ヘルプ（`-h`/`--help`）、サブコマンドや位置引数（フラグや `--` の後ろに現れる場合を含む）、および未知フラグや値不足など消費規則を確定できない場合は何も付与せずそのまま `command agy` へ渡す。
 - JSON は `jq` で組み立て、文字列連結しない。`jq` が使えない・正規化に失敗した場合は付与せず素通しする。
 - `--dangerously-skip-permissions` は付与しない。
 
@@ -100,30 +100,26 @@ agy() {
     "<allowed-worktrees-root>"
   )
 
-  # サブコマンド実行時は --settings を付与せず素通しする。
-  case "${1:-}" in
-    acp | agent | agents | changelog | conversations | help | install | \
-    mcp | mic-serve | models | plugin | plugins | remote-control | update)
-      command agy "$@"
-      return
-      ;;
-  esac
-
   # agy の Go flag 消費規則に沿って走査する。--settings / -h / --help、
-  # 未知フラグ、値不足など安全に確定できない場合は付与せず素通しする。
-  local arg='' stripped='' name='' has_eq=0 skip_next=0
+  # サブコマンド・位置引数（フラグや -- の後ろを含む）、未知フラグ、値不足は
+  # 付与せず素通しする。
+  local arg='' stripped='' name='' has_eq=0 skip_next=0 after_dd=0
   for arg in "$@"; do
     if [ "$skip_next" -eq 1 ]; then
       skip_next=0
       continue
     fi
+    if [ "$after_dd" -eq 1 ]; then
+      command agy "$@"
+      return
+    fi
     case "$arg" in
-      --) break ;;
-      -) break ;;
+      --) after_dd=1; continue ;;
+      -) command agy "$@"; return ;;
       ---*) command agy "$@"; return ;;
       --*) stripped="${arg#--}" ;;
       -*) stripped="${arg#-}" ;;
-      *) break ;;
+      *) command agy "$@"; return ;;
     esac
     case "$stripped" in
       *=*) has_eq=1; name="${stripped%%=*}" ;;

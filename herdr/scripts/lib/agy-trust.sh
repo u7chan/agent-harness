@@ -382,13 +382,16 @@ process.stdout.write(JSON.stringify({ trustedWorkspaces: [dir] }) + "\n");
 #   forbidden-flag      `--dangerously-skip-permissions` or its single-dash Go flag form
 #   invalid-settings    dangling `--settings`/`-settings` or empty `--settings=`
 #   duplicate-settings  more than one `--settings`/`-settings` flag before termination
-#   unparseable-args    unknown flag or missing value for a value-taking flag (fail closed)
+#   unparseable-args    unknown flag, missing flag value, subcommand, or positional arg (fail closed)
 #   has-settings        one valid-shaped `--settings`/`-settings` flag
 #   ok                  parsed cleanly with no forbidden flag and no `--settings`
 #
 # Value-taking flags consume the following token even when that token is `--`,
 # so `--model -- --settings='{}'` still parses `--settings='{}'` as a flag.
-# Unknown flags fail closed because their value-consumption arity is unknown.
+# Interactive `agy` accepts no positional arguments: any non-flag token or
+# argument after `--` either dispatches to a subcommand with its own flag
+# parser (such as `acp`) or is rejected by `agy`, so it fails closed here.
+# Unknown flags also fail closed because their value-consumption arity is unknown.
 agy_trust_inspect_args() {
   local arg=''
   for arg in "$@"; do
@@ -408,10 +411,13 @@ agy_trust_inspect_args() {
 
     case "$arg" in
       --)
+        if [ "$#" -gt 0 ]; then
+          unparseable=1
+        fi
         break
         ;;
       -)
-        # Standard Go `flag` stops flag parsing at bare `-` or any non-flag token.
+        unparseable=1
         break
         ;;
       ---*)
@@ -425,7 +431,9 @@ agy_trust_inspect_args() {
         stripped="${arg#-}"
         ;;
       *)
-        # Standard Go `flag` stops flag parsing at the first non-flag token.
+        # A non-flag token selects a subcommand (with a separate flag parser,
+        # e.g. `acp`) or is an unexpected argument; reject before launch.
+        unparseable=1
         break
         ;;
     esac
