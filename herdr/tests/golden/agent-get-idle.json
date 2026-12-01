@@ -9,7 +9,8 @@
         "source": "herdr:pi",
         "value": "<session>"
       },
-      "agent_status": "working",
+      "agent_status": "idle",
+      "completion_seq": 8,
       "cwd": "<path>",
       "focused": false,
       "foreground_cwd": "<path>",
@@ -18,7 +19,7 @@
       "pane_id": "w1:p2",
       "revision": 1,
       "screen_detection_skipped": true,
-      "state_change_seq": 5,
+      "state_change_seq": 8,
       "tab_id": "w1:t1",
       "terminal_id": "term_<id>",
       "terminal_title": "<title>",

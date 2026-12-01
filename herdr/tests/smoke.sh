@@ -122,8 +122,12 @@ log() {
   printf '%s\n' "$*" >> "$transcript"
 }
 
+# Every elapsed time and deadline here is measured on the monotonic clock. The
+# wall clock (`date`) is not safe for it: on the WSL2 machine this was written on,
+# 4 of 40 intervals of 1.5s read 0.9s to 1.7s by `date` while the monotonic clock
+# read 1.50s each time, which turned a correct collector into a failing check.
 now_ms() {
-  date +%s%3N
+  python3 -I -c 'import time; print(int(time.monotonic() * 1000))'
 }
 
 # Best effort. It reads the panes through the same CLI the test drives, and a
@@ -135,8 +139,11 @@ dump_state() {
     [ "$label" = parent ] || pane="$child_pane"
     [ -n "$pane" ] || continue
     herdr agent get "$pane" > "$evidence_dir/agent-$label.json" 2>&1 || true
+    # `--lines` is refused while the agent is working (`agent_not_idle`); what is
+    # on screen is better evidence than that error.
     herdr agent read "$pane" --source recent-unwrapped --lines 200 \
-      > "$evidence_dir/pane-$label.txt" 2>&1 || true
+      > "$evidence_dir/pane-$label.txt" 2>&1 \
+      || herdr agent read "$pane" --source visible > "$evidence_dir/pane-$label.txt" 2>&1 || true
   done
   if [ -n "$session_dir" ] && [ -f "$session_dir/herdr-server.log" ]; then
     cp "$session_dir/herdr-server.log" "$evidence_dir/herdr-server.log" 2>/dev/null || true
@@ -212,6 +219,12 @@ expect_json() { # <description> <jq filter> [jq args...]; $last_out must satisfy
   fi
 }
 
+expect_stdout_empty() { # <description>; the last command wrote nothing to stdout
+  if [ -n "$last_out" ]; then
+    die "$1: stdout was [$last_out]"
+  fi
+}
+
 expect_in() { # <description> <needle> <haystack>
   case "$3" in
     *"$2"*) ;;
@@ -271,6 +284,23 @@ record() {
   esac
   printf '%s\n' "$scrubbed" > "$record_dir/$1.json"
   log "recorded $1"
+}
+
+# record_agent <name> <status>...: record the last `agent get` under a name that
+# tells the truth. The status it reports must be one of those named, or the run
+# stops: a file called idle that holds a working agent is worse than no file.
+record_agent() {
+  [ -n "$record_dir" ] || return 0
+  local name="$1" status want
+  shift
+  status="$(jq -r '.result.agent.agent_status // empty' <<< "$last_out")"
+  for want in "$@"; do
+    if [ "$status" = "$want" ]; then
+      record "$name"
+      return 0
+    fi
+  done
+  die "cannot record $name: the agent reports [$status], expected one of: $*"
 }
 
 agent_snapshot() { # <pane>; status and change counter, as one JSON array
@@ -419,7 +449,6 @@ expect_json 'agent get reports the fields parent-collect-result.sh reads' \
     and (.terminal_id | type == "string") and (.revision | type == "number")
     and (.state_change_seq | type == "number") and (.interactive_ready == true)' \
   --arg p "$child_pane"
-record agent-get-idle
 pass 'pane get and agent get have the shape the scripts read'
 
 # ---------------------------------------------------------------------------
@@ -457,7 +486,7 @@ done
 [ "$working" = 1 ] || die 'the child never reported the working state after the delegation'
 run herdr agent get "$child_pane"
 expect_rc 0 'herdr agent get (working)'
-record agent-get-working
+record_agent agent-get-working working
 run "${parent_env[@]}" "$scripts_dir/parent-collect-result.sh" --wait 400 "$collect_id" "$child_pane" "$baseline"
 expect_rc 4 'parent-collect-result.sh while the child is still working'
 expect_in 'a turn still running when the budget ends is reported pending' 'collect-pending: timeout' "$last_err"
@@ -471,8 +500,8 @@ expect_in 'the collected body is the one the child was asked for' "$collect_body
 pass 'a delegated turn was collected from the child pane'
 if [ -n "$record_dir" ]; then
   run herdr agent get "$child_pane"
-  expect_rc 0 'herdr agent get (done)'
-  record agent-get-done
+  expect_rc 0 'herdr agent get (after a completed turn)'
+  record_agent agent-get-idle idle
 fi
 
 # A child that was baselined and never prompted has no turn to collect: the
@@ -509,6 +538,11 @@ case "$status" in
   2) die 'the child is blocked on a prompt and never returned the result; resolve it in the pane or use a spec that runs unattended' ;;
   *) die "the result $return_body did not reach the parent pane within ${timeout_ms}ms" ;;
 esac
+# `agent read --lines` is refused while an agent is working, and both agents are:
+# the parent has started a turn on the message it received, the child is still
+# finishing the one that sent it. Read them once they have settled.
+require_settled 'the child agent' "$child_pane"
+require_settled 'the parent agent' "$parent_pane"
 child_text="$(herdr agent read "$child_pane" --source recent-unwrapped --lines 300 2>/dev/null)" || child_text=''
 expect_in_pane 'the child was told which pane to return to, by the name the pane shows' \
   "Direct parent pane for result return: $parent_pane (smoke-parent)" "$child_text"
@@ -530,10 +564,12 @@ if [ -n "$record_dir" ]; then
   run herdr agent wait "$child_pane" --until working --timeout 300
   expect_rc 1 'herdr agent wait on an agent that never starts working'
   expect_in 'the wait timeout is reported by error code' '"code":"timeout"' "$last_err"
+  expect_stdout_empty 'a server error leaves stdout empty (the collector relies on it)'
   record agent-wait-timeout stderr
   run herdr agent get smoke-nosuch
   expect_rc 1 'herdr agent get for an unknown agent'
   expect_in 'an unknown agent is reported by error code' '"code":"agent_not_found"' "$last_err"
+  expect_stdout_empty 'a server error leaves stdout empty (the collector relies on it)'
   record agent-get-not-found stderr
 
   # A fresh agent that has not completed a turn yet, started without the launcher
@@ -545,7 +581,8 @@ if [ -n "$record_dir" ]; then
   expect_rc 0 'herdr agent start'
   run herdr agent get "$fresh_pane"
   expect_rc 0 'herdr agent get (fresh)'
-  record agent-get-fresh
+  expect_json 'a fresh agent has no completion_seq' '.result.agent | has("completion_seq") | not'
+  record_agent agent-get-fresh idle
 
   run herdr pane layout --pane "$parent_pane"
   expect_rc 0 'herdr pane layout'
@@ -554,7 +591,7 @@ if [ -n "$record_dir" ]; then
   expect_rc 0 'herdr tab create'
   record tab-create
 
-  # `herdr workspace list` for a plain workspace (worktree is null), a checkout
+  # `herdr workspace list` for a plain workspace (no `worktree` key), a checkout
   # and a linked worktree, as scope.sh classifies them.
   repo_dir="$evidence_dir/repo"
   mkdir -p "$repo_dir"
@@ -570,7 +607,7 @@ if [ -n "$record_dir" ]; then
   run herdr workspace list
   expect_rc 0 'herdr workspace list'
   expect_json 'the list holds a plain workspace, a checkout and a linked worktree' \
-    '(.result.workspaces | map(.worktree == null) | any) and (.result.workspaces | map(.worktree.is_linked_worktree == false) | any) and (.result.workspaces | map(.worktree.is_linked_worktree == true) | any)'
+    '(.result.workspaces | map(has("worktree") | not) | any) and (.result.workspaces | map(.worktree.is_linked_worktree == false) | any) and (.result.workspaces | map(.worktree.is_linked_worktree == true) | any)'
   record workspace-list
 
   { herdr --version; printf 'agent: %s\n' "${spec%%:*}"; } > "$record_dir/recorded-with.txt"
