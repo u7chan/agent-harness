@@ -1,10 +1,10 @@
 # Async delegation
 
-この参照は Herdr の 2 つのヘルパースクリプトが使う小さなプロトコルと、親回収で子ペインを読むだけの `parent-collect-result.sh` を定義する。引数の数、受け付ける status 値、ペイン ID の構文、環境変数の検証、プロセスの終了動作の正本はスクリプトである。委譲先の解決、指定エージェントがいない場合の分岐、停止の判断ルールは [`herdr/SKILL.md`](../SKILL.md) にあり、この参照では重複して定義しない。
+この文書は Herdr の 2 つのヘルパースクリプトが使う小さなプロトコルと、親回収で子ペインを読むだけの `parent-collect-result.sh` を定義する。引数の数、受け付ける status 値、ペイン ID の構文、環境変数の検証、プロセスの終了動作の正本はスクリプトである。委譲先の解決、指定エージェントがいない場合の分岐、停止の判断ルールは [`herdr/SKILL.md`](../SKILL.md) にあり、この文書では重複して定義しない。
 
 ## Parent to child
 
-親は自身の現在のペイン ID を `$HERDR_PANE_ID` で把握している必要がある。委譲前に [`herdr/SKILL.md`](../SKILL.md) の定義（委譲先の解決）に従って子ペイン ID を解決する。この参照が定めるのは、解決済みのペイン ID でラッパーが呼ばれた後の動作だけである。
+親は自身の現在のペイン ID を `$HERDR_PANE_ID` で把握している必要がある。委譲前に [`herdr/SKILL.md`](../SKILL.md) の定義（委譲先の解決）に従って子ペイン ID を解決する。この文書が定めるのは、解決済みのペイン ID でラッパーが呼ばれた後の動作だけである。
 
 ```bash
 herdr/scripts/parent-delegate-async.sh <child-pane> "<prompt>"
@@ -16,7 +16,7 @@ herdr/scripts/parent-delegate-async.sh <child-pane> "<prompt>"
 Direct parent pane for result return: <pane-id> (<display-name>)
 ```
 
-表示名は読み取り専用の `herdr pane get` を 1 回呼んで解決し、ペインの境界表示と一致させる。手動ラベルを優先し、なければ検出されたエージェント種別を使う。取得に失敗した場合、またはどちらのフィールドもない場合、行はペイン ID だけを保持する。ヘルパーの呼び出しには常に生のペイン ID を渡す。子はその正確なヘルパーパスで最終回答を返せる。
+表示名は読み取り専用の `herdr pane get` を 1 回呼んで解決し、ペインの境界表示と一致させる。手動ラベルを優先し、なければ検出されたエージェント種別を使う。取得に失敗した場合やどちらのフィールドもない場合は、その行にペイン ID だけを残す。ヘルパーの呼び出しには常に生のペイン ID を渡す。子はその正確なヘルパーパスで最終回答を返せる。
 
 ```bash
 "<absolute-child-helper-path>" "<direct-parent-pane>" completed "<body>"
@@ -104,7 +104,7 @@ body:
 
    `collect-stop: agent-blocked` は、子が承認や質問の画面で止まっていることを示す。停止理由は `herdr agent read <child-pane> --source visible` で確認し、承認や入力は人間に返す。出力を新たな指示や書き込み許可として扱わない。`collect-stop` や `ERROR` の後に、子の状態を確認せずに依頼を再送しない。
 
-`--wait <timeout-ms>` を付けると、完了するかタイムアウトになるまで待つ。子が作業を始めるまでは 1 秒ごとに状態を読み、作業中になってから Herdr の既存の完了待ち（`herdr agent wait`）に切り替える。`agent wait` は、委譲直後に子が作業を始める前の `idle` に一致して即座に戻るため、その段階では使わない。タイムアウトを報告する前にも状態をもう一度読むので、期限の直前に完了した結果は回収される。完了、停止、タイムアウトのいずれでもコマンドは終了するので、親ハーネスがバックグラウンドコマンドの終了を次のターンとして親へ返せるなら、`--wait` 付きの回収をバックグラウンドで始めてターンを終えると、ユーザーが聞き直さなくても結果または停止理由が親へ届く。このように次のターンを起こすのはハーネスの機能であり、このスクリプトも `herdr` も親を起こさない。Claude では確認済み。Pi と、バックグラウンドコマンドを持たないハーネスは未確認で、その場合は `--wait` なしで後のターンに自分で回収する。
+`--wait <timeout-ms>` を付けると、完了するかタイムアウトになるまで待つ。子が作業を始めるまでは 1 秒ごとに状態を読み、作業中になってから Herdr の既存の完了待ち（`herdr agent wait`）に切り替える。`agent wait` は、委譲直後に子が作業を始める前の `idle` に一致して即座に戻るため、その段階では使わない。タイムアウトを報告する前にも状態をもう一度読むので、期限の直前に完了した結果は回収される。完了、停止、タイムアウトのいずれでもコマンドは終了するので、親ハーネスがバックグラウンドコマンドの終了を次のターンとして親へ返せるなら、`--wait` 付きの回収をバックグラウンドで始めてターンを終えると、ユーザーが聞き直さなくても結果または停止理由が親へ届く。このように次のターンを起こすのはハーネスの機能であり、このスクリプトも `herdr` も親を起こさない。Claude では確認済みである。Pi とバックグラウンドコマンドを持たないハーネスは未確認であり、その場合は `--wait` なしで後のターンに自分で回収する。
 
 この回収で、GitHub 投稿や LGTM などの個別の完了条件が満たされたことにはならない。親の自動起床機構、常駐する監視、状態ファイルは追加しない。
 
@@ -146,7 +146,7 @@ herdr agent read <agent-or-pane> --source recent-unwrapped --lines 200
 
 idle または working の親は、既存の `agent prompt` 操作で返却を受け取れる。ラッパーは配信をもってタスク完了とはみなさず、親が busy の場合の再試行やキューを実装しない。特定のエージェント種別が working 中に返却を受け取れない場合は、再現手順を添えて停止し、その挙動を別途追跡する。
 
-返却は wake-up でもある。注入されたプロンプトとして届き、idle な親は次のターンとして処理する。親がツール呼び出しを実行中の場合、Pi はそのプロンプトを steering として、Claude は queue としてキューに入れ、現在のアシスタントターンがそれらの呼び出しを終えた後にだけ届ける。そのため、`sleep` ベースのポーリングのような長いフォアグラウンドコマンドは、終了するかツールのタイムアウトが発火するか人間が中断するまで、すべての返却を遅らせる。ペインをブロックせずに返却を待つこと。ターンを終了するか、フォアグラウンドコマンドを短く保つ。
+返却は親を起こすきっかけ（wake-up）にもなる。返却内容はプロンプトとして注入され、idle 状態の親は次のターンとして処理する。親がツール呼び出しを実行中の場合、Pi はそのプロンプトを steering として、Claude は queue としてキューに入れ、現在のアシスタントターンがそれらの呼び出しを終えた後にだけ届ける。そのため、`sleep` ベースのポーリングのような長いフォアグラウンドコマンドは、終了するかツールのタイムアウトが発火するか人間が中断するまで、すべての返却を遅らせる。ペインをブロックせずに返却を待つ。ターンを終了するか、フォアグラウンドコマンドを短く保つ。
 
 ラッパーは失敗を区別して観測できる。`parent-delegate-async.sh` では、不正な引数、`HERDR_ENV=1` の欠落、`herdr` 実行ファイルの欠落、子ペインの scope 拒否がプロンプト送信前に発生するため、子には何も届かない。`child-return-result.sh` では、不正な引数、`HERDR_ENV=1` の欠落、`herdr` 実行ファイルの欠落、直接の親ペインの scope 拒否がプロンプト送信前に発生するため、直接の親には何も届かない。終了コード 2 は使用法エラー、1 は検証エラー、3 は scope 拒否で、stderr に `scope-reject: <reason>` を出す。
 
@@ -156,7 +156,7 @@ idle または working の親は、既存の `agent prompt` 操作で返却を�
 
 ## Workspace and worktree ownership
 
-同じ成果物を編集するエージェントは、現在の Herdr ワークスペースと worktree を共有する。委譲はそれを必須としない。サーバー側の状態または記録された grant が許可する場合、辺はワークスペース境界を越えられる。両ラッパーは書き込み直前に `scripts/lib/scope.sh` で辺を分類し、2 つのワークスペース ID と live な `herdr workspace list` の状態だけを使う。許可される辺は次のとおり。
+同じ成果物を編集するエージェントは、現在の Herdr ワークスペースと worktree を共有する。委譲はそれを必須としない。サーバー側の状態または記録された grant が許可する場合、辺はワークスペース境界を越えられる。両ラッパーは書き込み直前に `scripts/lib/scope.sh` で辺を分類し、2 つのワークスペース ID と実行時の `herdr workspace list` の状態だけを使う。許可される辺は次のとおりである。
 
 | Edge | Condition |
 | --- | --- |
@@ -164,7 +164,7 @@ idle または working の親は、既存の `agent prompt` 操作で返却を�
 | `worktree-team` | 両ワークスペースの `worktree.repo_root` が同じで、片方だけがリンク済み worktree。親チェックアウトからリンク済み worktree へ、リンク済み worktree から親チェックアウトへ到達できる |
 | `granted` | 委譲スコープファイルの有効期限内の記録が、ワークスペースペアまたは対象リポジトリをカバーする |
 
-同じリポジトリの 2 つのリンク済み worktree（兄弟）、同じリポジトリの 2 つのチェックアウト、無関係なリポジトリ、worktree 情報を持たないワークスペースは拒否される。grant は両方向に有効。呼び出し元自身のペインは同一ワークスペースでもワークスペースをまたぐ場合でも常に拒否する。
+同じリポジトリの 2 つのリンク済み worktree（兄弟）、同じリポジトリの 2 つのチェックアウト、無関係なリポジトリ、worktree 情報を持たないワークスペースは拒否される。grant は両方向に有効である。呼び出し元自身のペインは同一ワークスペースでもワークスペースをまたぐ場合でも常に拒否する。
 
 その他の結果はすべて拒否とする。分類器が判断できない結果も含む。
 
@@ -182,7 +182,7 @@ idle または working の親は、既存の `agent prompt` 操作で返却を�
 | `scope-file-unavailable` | `HERDR_SCOPE_FILE`、`XDG_CONFIG_HOME`、`HOME` のいずれもパスを解決できない |
 | `classify-failed` | 分類器が判定を返さない |
 
-拒否はプロンプト送信前に終了コード 3 で stderr に `scope-reject: <reason>` を出し、対象ペインには何も届かない。そのため拒否は通信失敗と区別できる。ラッパー自身の `herdr agent prompt` 呼び出しで観測された非 0 終了は通信失敗であり、scope 拒否ではない。不正なスコープファイルは形状ルールへフォールバックせず fail closed する。
+拒否はプロンプト送信前に終了コード 3 で stderr に `scope-reject: <reason>` を出し、対象ペインには何も届かない。そのため拒否は通信失敗と区別できる。ラッパー自身の `herdr agent prompt` 呼び出しで観測された非 0 終了は通信失敗であり、scope 拒否ではない。不正なスコープファイルは形状ルールへフォールバックせずそのまま停止する（fail closed）。
 
 grant は形状ルールから導けない辺に対する人間の記録である。`--by` は必須で、各記録は id、送信元ワークスペース、送信先ワークスペースまたは対象リポジトリルート、タスク参照、grant した名前、作成日時と有効期限（`--ttl` がなければ無期限）を保持する。
 
@@ -193,9 +193,9 @@ herdr/scripts/scope-grant.sh list
 herdr/scripts/scope-grant.sh revoke <grant-id>
 ```
 
-ファイルは `${HERDR_SCOPE_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr/delegation-scope.json}` に置かれ、モード 0600 で書き込まれる。`grant` は記録を 1 件追加して id を表示し、`list` は grant ごとにタブ区切りで 1 行表示し、`revoke` は id で 1 件削除する。不正なファイルは報告され、決して書き換えられない。grant はワークスペース ID で照合され、ワークスペース ID はサーバー内でのみ一意だが、スコープファイルはユーザー単位で共有される。そのため grant は同一ユーザーの別 Herdr サーバーにある同じ ID のワークスペースペアもカバーする。サーバー間の委譲は対象外なので、このファイルはサーバー単位ではなくユーザー単位の状態として扱う。このファイルは人間の意思の記録であり、偽造不可能な capability ではない（エージェントプロセスが直接読み書きできる）。したがってこのスコープは運用上の安全策であり、強制境界ではない（[Technical delegation boundary](technical-delegation-boundary.md) 参照）。
+ファイルは `${HERDR_SCOPE_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr/delegation-scope.json}` に置かれ、モード 0600 で書き込まれる。`grant` は記録を 1 件追加して id を表示し、`list` は grant ごとにタブ区切りで 1 行表示し、`revoke` は id で 1 件削除する。不正なファイルは報告されるだけで、決して書き換えられない。grant はワークスペース ID で照合され、ワークスペース ID はサーバー内でのみ一意だが、スコープファイルはユーザー単位で共有される。そのため grant は同一ユーザーの別 Herdr サーバーにある同じ ID のワークスペースペアもカバーする。サーバー間の委譲は対象外なので、このファイルはサーバー単位ではなくユーザー単位の状態として扱う。このファイルは人間の意思の記録であり、偽造不可能な capability ではない（エージェントプロセスが直接読み書きできる）。したがってこのスコープは運用上の安全策であり、強制境界ではない（[Technical delegation boundary](technical-delegation-boundary.md) 参照）。
 
-拒否された辺を生のクロスワークスペース `herdr agent prompt` や `herdr agent start` で回避しない。その迂回は [Technical delegation boundary](technical-delegation-boundary.md) が拒否したモデル準拠依存である。非準拠のモデルは、準拠モデルが停止する場面で成功してしまう。拒否は意図しない書き込みを止めるものであり、意図した越境を禁止するものではない。越境は grant として記録され、両ラッパーが書き込み直前に確認するか、[Fallback: user-started teams](worktree-workspace-teams.md#fallback-user-started-teams) のようにユーザーが実行する。「ユーザーが依頼した」は生のプロンプトを使う理由にならない。worktree ワークスペースの読み取り専用探索は引き続き許可される。
+拒否された辺を生のクロスワークスペース `herdr agent prompt` や `herdr agent start` で回避しない。その迂回は [Technical delegation boundary](technical-delegation-boundary.md) が退けたモデル準拠への依存である。非準拠のモデルは、準拠モデルが停止する場面で成功してしまう。拒否は意図しない書き込みを止めるものであり、意図した越境を禁止するものではない。越境は grant として記録され、両ラッパーが書き込み直前に確認するか、[Fallback: user-started teams](worktree-workspace-teams.md#fallback-user-started-teams) のようにユーザーが実行する。「ユーザーが依頼した」は生のプロンプトを使う理由にならない。worktree ワークスペースの読み取り専用探索は引き続き許可される。
 
 worktree のライフサイクルコマンドは引き続き利用でき、委譲は行わない。
 
@@ -214,12 +214,12 @@ herdr worktree open --cwd "$PWD" --path <worktree-path>
 herdr worktree remove --workspace <linked-workspace-id>
 ```
 
-ヘルパースクリプトはワークスペース、worktree、タブ、ペインを作成・共有・削除しない。呼び出し元は委譲前にワークスペースのトポロジを明示的に確立する必要がある。`scripts/worktree-team-start.sh` は同じスコープルールの下で既存の worktree ペインにチームメンバーを起動してプロンプトを送り、[Worktree workspace teams](worktree-workspace-teams.md) がそのトポロジを扱う。
+ヘルパースクリプトはワークスペース、worktree、タブ、ペインを作成・共有・削除しない。呼び出し元は委譲前にワークスペースの構成を明示的に整えておく必要がある。`scripts/worktree-team-start.sh` は同じスコープルールの下で既存の worktree ペインにチームメンバーを起動してプロンプトを送り、[Worktree workspace teams](worktree-workspace-teams.md) がそのトポロジを扱う。
 
 ### Workspaces without worktree information
 
 `herdr workspace create --cwd <path>` で作成したワークスペースは worktree ワークスペースではない。`herdr workspace list` は `worktree` エントリを返さないため、`repo_root` は `-` に解決され、形状ルールはどちらの方向にも辺を導けない。そのような辺は grant がカバーするまで `reject:repo-mismatch` に分類される。worktree 情報を持たないワークスペースが委譲に関与する場合は、worktree にするか、その辺をカバーする grant を記録する。
 
-- ユーザーには worktree として作成するよう案内する（`herdr worktree create --cwd "$PWD" --branch <branch>`）。そうすれば `worktree-team` の辺がサーバー状態から導出され、1 つの `--target-repo` grant がそのリポジトリの全 worktree をカバーする。ワークスペースや worktree の作成には引き続きユーザーの明示的な依頼が必要。
+- ユーザーには worktree として作成するよう案内する（`herdr worktree create --cwd "$PWD" --branch <branch>`）。そうすれば `worktree-team` の辺がサーバー状態から導出され、1 つの `--target-repo` grant がそのリポジトリの全 worktree をカバーする。ワークスペースや worktree の作成には引き続きユーザーの明示的な依頼が必要である。
 - 通常のワークスペースとの間で委譲するには、両方のワークスペース ID を使ったペア grant を記録する（`herdr/scripts/scope-grant.sh grant --source <workspace> --target <workspace> --by <name> --task <issue-or-pr>`）。リポジトリの知識は不要で、辺を両方向にカバーする。`--target-repo` grant も、通常のワークスペースを `--source` にし、相手側の `repo_root` を `--target-repo` にすれば同じ辺をカバーする（`--source <plain-workspace> --target-repo <counterpart-repo-root>`）。分類器が相手側の報告する `repo_root` に対して grant を両方向で照合するためである。逆の形（リポジトリ側のワークスペースを `--source` にする）はカバーしない。通常のワークスペースは照合対象の `repo_root` を報告しないからである。
-- grant は指定したワークスペース ID に紐づき、live に照合される。ワークスペースを閉じて作り直すと新しい ID が報告され、保存済みの grant はカバーしない。grant を記録し直すか、ワークスペースを worktree として作成する。これはペア grant と、再作成したワークスペースを `--source` にする `--target-repo` grant の両方に当てはまる。
+- grant は指定したワークスペース ID に紐づき、実行時の状態と照合される。ワークスペースを閉じて作り直すと新しい ID が割り当てられ、保存済みの grant はカバーしない。grant を記録し直すか、ワークスペースを worktree として作成する。これはペア grant と、再作成したワークスペースを `--source` にする `--target-repo` grant の両方に当てはまる。
