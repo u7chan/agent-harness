@@ -168,6 +168,25 @@ herdr/scripts/claude-trust.sh "<worktree-root>"
 
 `claude-trust.sh` は stdout に `target:` / `trust-file:` / `state:` / `key:` と最後の `result:` 行（`already-approved`、`approved`、`refused reason=<token>`）を出し、案内は stderr に出す。状態の語彙（`missing-file`、`unreadable`、`invalid-json`、`unexpected-shape`、`missing-key`、`false`、`true`）と信頼ファイルの解決規則は `herdr/scripts/lib/claude-trust.sh` にあり、ランチャーと共有する。ランチャーが未承認で停止するときの固定行も、このコマンドを案内する。
 
+## Antigravity workspace trust
+
+Antigravity CLI（`agy`）のワークスペース信頼（`trustedWorkspaces`）は、`~/.gemini/antigravity-cli/settings.json` を書き換えずにセッション限定の `--settings '{"trustedWorkspaces":["<realpath>"]}'` で扱う。Herdr の別ペインへ `agy` を起動する場合は `herdr/scripts/start-agy.sh` を使う。
+
+```bash
+"<herdr-skill-dir>/scripts/start-agy.sh" <pane-id> <agent-name> [--trust-workspace | --trust-under <dir> | --trust-parent-worktree] [-- <agy-args>...]
+```
+
+ランチャーは `settings.json` を読み取り専用で確認し、正規化済み実パスが既に `trustedWorkspaces` に含まれていれば `--settings` を付けずに起動する。未信頼の場合は無条件に自動信頼せず fail closed で停止する。`--dangerously-skip-permissions` は常に拒否し、セッション信頼の付与が必要なときに呼び出し側が既に `--settings` を指定している場合は `settings-conflict` で起動前に停止する。
+
+**信頼付与の判断は人間のもの。** エージェントが `--trust-workspace` を指定してよいのは、次の条件をすべて満たす場合だけ。
+
+1. 委譲の辺（許可された経路）と、実際に起動するペインを先に確定している（`start-agy.sh` 自身も `lib/scope.sh` で辺を検証する）。
+2. 正規化した対象パス、`settings.json` は書き換えずセッション限定の `--settings` で `trustedWorkspaces` を渡すこと、そのセッション中は対象ディレクトリ内のプロジェクト設定（`.gemini/`、hooks、MCP サーバー、rules 等）も信頼することになる、という 3 点を示して、その対象への別個の承諾を人間から得ている。
+3. 通常の起動依頼、チーム承認、scope grant を承諾の代用にしない。
+4. 拒否または不明なら起動せず停止する。
+
+`--trust-under <dir>`（許可済み親ディレクトリ配下、`realpath -e` 後のセグメント境界一致、`/` は拒否）と `--trust-parent-worktree`（`settings.json` で信頼済みの親リポジトリに属するリンク済み git ワークツリーのルート限定）も、人間が信頼範囲を把握したうえで明示的に使う。詳細な契約、状態語彙（`herdr/scripts/lib/agy-trust.sh`）、およびシェル直起動向けのラッパー関数例は [Antigravity workspace trust](references/agy-workspace-trust.md) を参照する。
+
 ## Pane operations
 
 明示的に依頼されたペイン操作の前に、現在のワークスペースを確認する。
@@ -186,4 +205,4 @@ herdr pane get <pane-id>
 - 共有作業は現在のワークスペースと worktree 内で行う。
 - Herdr の worktree ワークスペースはユーザーの明示依頼がある場合だけ作成する。通常の独立ブランチでの作業は、現在のワークスペースと worktree に留める（[Worktree workspaces](#worktree-workspaces)）。
 - 明示依頼がない限り、ペインのクローズ、エージェントの強制終了、Herdr サーバーの停止、生の Git worktree 管理を行わない。例外は 1 つだけ。`herdr-issue-pr-workflow` は完了時に自身が作成し、一度も委譲していない `ui-tester` ペインを `herdr pane close <pane-id>` で閉じる（[herdr-issue-pr-workflow](../herdr-issue-pr-workflow/SKILL.md#completion)）。
-- ワークスペース境界を越えてエージェントを直接起動したりプロンプトを送ったりしない。まず辺を分類するラッパーまたは `herdr/scripts/worktree-team-start.sh` を使い、`scope-reject` なら迂回や再試行をせず停止する（[Scope intent and intended crossings](#scope-intent-and-intended-crossings)）。
+- ワークスペース境界を越えてエージェントを直接起動したりプロンプトを送ったりしない。まず辺を分類するラッパー、`herdr/scripts/worktree-team-start.sh`、または `herdr/scripts/start-agy.sh` を使い、`scope-reject` なら迂回や再試行をせず停止する（[Scope intent and intended crossings](#scope-intent-and-intended-crossings)）。
