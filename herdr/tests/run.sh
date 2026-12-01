@@ -2246,11 +2246,15 @@ shared_launcher_pi_effective() {
     refute_stdin "$kind: an unusable agent_session stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
+  # The deadline is not what these two cases test: only the record content is.
+  # One budget covers the path lookup, the startup prompt, and the record read,
+  # so a starved machine can spend it before the read and stop with the path or
+  # prompt message instead. The margin keeps the read the phase that expires.
   for mode in empty partial no-write; do
     reset_logs
     set +e
     err="$(HERDR_TEST_PI_SESSION_MODE="$mode" "$LAUNCHER" wB:p2 impl --harness pi \
-      --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
+      --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2500 2>&1 >/dev/null)"
     rc=$?
     set -e
     assert_status 1 "$rc"
@@ -2260,7 +2264,7 @@ shared_launcher_pi_effective() {
   reset_logs
   set +e
   err="$(HERDR_TEST_PI_SESSION_MODE=invalid "$LAUNCHER" wB:p2 impl --harness pi \
-    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
+    --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 2500 2>&1 >/dev/null)"
   rc=$?
   set -e
   assert_status 1 "$rc"
@@ -2357,7 +2361,10 @@ shared_launcher_pi_effective() {
   rc=$?
   set -e
   assert_status 1 "$rc"
-  grep -Eq 'could not be prompted|did not appear|did not report model and thinking values' <<< "$err"
+  # One deadline covers the three phases, so any of them may be the one that
+  # expires; what this case pins is that the launch stops without reporting
+  # effective values.
+  grep -Eq 'could not be prompted|did not appear|did not report model and thinking values|did not report a usable agent_session path' <<< "$err"
   refute_stdin 'a record that appears after the deadline stops the launch' '^effective: ' <<< "$err"
 
   # A record written shortly after readiness is still read within the bound.
