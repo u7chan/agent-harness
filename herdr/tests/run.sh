@@ -612,6 +612,13 @@ expect_refused() { # <description> <command...>; the refutation must stop the te
 }
 
 assert_status() { # <expected> <actual> [description]; the exit status must match
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected exit $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
   if [ "$2" -ne "$1" ]; then
     # The errexit report quotes the unexpanded command, so the status this
     # comparison saw is named here instead.
@@ -621,6 +628,14 @@ assert_status() { # <expected> <actual> [description]; the exit status must matc
 }
 
 assert_number() { # <expected> <actual> [description]; the numbers must match
+  case "$2" in
+    ''|*[!0-9]*)
+      # A count that could not be measured is not a passing count.
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
   if [ "$2" -ne "$1" ]; then
     report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
       "${3:+$3: }expected $1, got $2"
@@ -632,6 +647,23 @@ assert_equal() { # <expected> <actual> [description]; the strings must match
     report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
       "${3:+$3: }expected [$1], got [$2]"
   fi
+}
+
+assert_contains() { # <value> <expected substring> [description]; the value must contain it
+  case "$1" in
+    *"$2"*) return 0 ;;
+  esac
+  report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+    "${3:+$3: }expected to find [$2], got [$1]"
+}
+
+refute_contains() { # <value> <forbidden substring> [description]; the value must not contain it
+  case "$1" in
+    *"$2"*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }the value must not contain [$2], got [$1]"
+      ;;
+  esac
 }
 
 expect_rc() {
@@ -831,10 +863,13 @@ parent_success() {
     "$prompt"*) ;;
     *) fail "the child prompt is not the delegated task: [${message:0:60}]" ;;
   esac
-  [[ "$message" == *'Direct parent pane for result return: wG:p1 (bob)'* ]]
+  assert_contains "$message" 'Direct parent pane for result return: wG:p1 (bob)'
   local return_command="\"${CHILD_SCRIPT}\" \"wG:p1\" <completed|blocked> \"<body>\""
-  [[ "$CHILD_SCRIPT" = /* ]]
-  [[ "$message" == *"$return_command"* ]]
+  case "$CHILD_SCRIPT" in
+    /*) ;;
+    *) fail "the child script path is not absolute: [$CHILD_SCRIPT]" ;;
+  esac
+  assert_contains "$message" "$return_command"
 }
 
 parent_collect_prompt() {
@@ -851,11 +886,16 @@ parent_collect_prompt() {
   assert_file_eq wG:p2 "$HERDR_TEST_TARGET"
   assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
   message="$(<"$HERDR_TEST_MESSAGE")"
-  [[ "$message" == "$prompt"$'\n\n'* ]]
-  [[ "$message" == *"The result ID for this request is $result_id."* ]]
-  [[ "$message" == *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>' ]]
-  [[ "$message" != *"result_id: $result_id"* && "$message" != *"result_end: $result_id"* ]]
-  [[ "$message" != *'child-return-result.sh'* && "$message" != *'wG:p1'* ]]
+  case "$message" in
+    "$prompt"$'\n\n'*) ;;
+    *) fail "the delegation prompt does not start with the task: [$message]" ;;
+  esac
+  assert_contains "$message" "The result ID for this request is $result_id."
+  assert_contains "$message" $'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>'
+  refute_contains "$message" "result_id: $result_id" 'the delegation never leaks the result ID'
+  refute_contains "$message" "result_end: $result_id" 'the delegation never leaks the result ID'
+  refute_contains "$message" 'child-return-result.sh' 'collection mode needs no return command'
+  refute_contains "$message" 'wG:p1' 'collection mode names no parent pane'
 }
 
 parent_collect_fails_closed() {
@@ -970,7 +1010,7 @@ collect_baseline_mode() {
   collect_agent done 100 99 > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = "$COLLECT_BASELINE" ]
+  assert_equal "$COLLECT_BASELINE" "$collect_out"
   assert_file_eq 'agent get wG:p2' "$HERDR_TEST_CALLS"
 
   # A session that already exists is part of the identity.
@@ -978,7 +1018,7 @@ collect_baseline_mode() {
     > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
   assert_status 0 "$collect_rc"
-  [[ "$collect_out" == *'"agent_session":{"agent":"agy","kind":"id","value":"s1"}'* ]]
+  assert_contains "$collect_out" '"agent_session":{"agent":"agy","kind":"id","value":"s1"}'
 
   # A child that is busy, blocked, or unreadable is refused before the delegation.
   collect_agent working 100 null > "$HERDR_TEST_AGENT_GETS"
@@ -1021,7 +1061,7 @@ collect_accepts_complete_answer() {
   collect_answer task-7 completed 'first line' '  indented' 'last line' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = "$expected" ]
+  assert_equal "$expected" "$collect_out"
   [ -z "$collect_err" ]
   # State is read before and after the output, in one window.
   assert_file_eq $'agent get wG:p2\nagent read wG:p2\nagent get wG:p2' "$HERDR_TEST_CALLS"
@@ -1034,7 +1074,7 @@ collect_accepts_complete_answer() {
   collect_answer task-7 blocked 'needs the schema' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = $'result_id: task-7\nstatus: blocked\nbody:\nneeds the schema' ]
+  assert_equal $'result_id: task-7\nstatus: blocked\nbody:\nneeds the schema' "$collect_out"
 
   # The child's TUI hard-wraps lines, also inside the markers and the ID.
   reset_logs
@@ -1042,7 +1082,7 @@ collect_accepts_complete_answer() {
   printf '%s\n' '  result_id: task-' '  7' '  status:' '  comple' '  ted' '  body:' '  wrapped' '  text' '  result_end:' '  task-' '  7' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nwrapped\ntext' ]
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nwrapped\ntext' "$collect_out"
 
   # The first body line keeps its own indentation, and control characters
   # from the pane never reach the parent.
@@ -1051,7 +1091,7 @@ collect_accepts_complete_answer() {
   printf '  result_id: task-7\n  status: completed\n  body:\n      deep first\n  plain\r\n  bell\a and\033 escape\n  result_end: task-7\n' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' ]
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' "$collect_out"
 
   collect_script_only_reads
 }
@@ -1198,7 +1238,7 @@ collect_rejects_state_mismatch() {
     collect_rc=$?
     set -e
     assert_status 1 "$collect_rc"
-    [ "$collect_err" = 'ERROR: unexpected failure (OSError)' ]
+    assert_equal 'ERROR: unexpected failure (OSError)' "$collect_err"
   fi
   for id in '' '-x' 'a b' 'a/b'; do
     expect_rc 2 "$COLLECT_SCRIPT" "$id" wG:p2 "$COLLECT_BASELINE"
@@ -1241,7 +1281,7 @@ collect_widens_the_read_window() {
   HERDR_TEST_READ_JOIN=1 collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
   assert_equal 'status: completed' "$(printf '%s\n' "$collect_out" | sed -n 2p)"
-  [[ "$collect_out" == *'line 450'* ]]
+  assert_contains "$collect_out" 'line 450'
   reads="$(wc -l < "$HERDR_TEST_AGENT_READS")"
   if [ "$reads" -lt 3 ]; then fail "expected at least 3 agent reads, got $reads"; fi
   # Widening stops when a wider window shows nothing new.
@@ -1278,7 +1318,7 @@ collect_waits_for_completion() {
     > "$HERDR_TEST_AGENT_GETS"
   collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nresult' ]
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nresult' "$collect_out"
   # The turn is polled until it starts, then `agent wait` covers the working state.
   assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   if grep -Evq '^agent wait wG:p2 --timeout [0-9]+$' "$HERDR_TEST_WAITS"; then
@@ -1310,7 +1350,7 @@ collect_waits_for_completion() {
   collect_run --wait 1500 task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 4 'collect-pending: timeout'
   [ ! -s "$HERDR_TEST_WAITS" ]
-  agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS")"
+  agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS" || true)"
   if [ "$agent_gets" -lt 2 ]; then fail "expected at least 2 agent gets, got $agent_gets"; fi
   if [ "$agent_gets" -gt 5 ]; then fail "expected at most 5 agent gets, got $agent_gets"; fi
   # A turn that finishes as the wait expires is still collected: the state is
@@ -1320,7 +1360,7 @@ collect_waits_for_completion() {
   { collect_agent working 101 null; collect_agent done 105 105; collect_agent done 105 105; } > "$HERDR_TEST_AGENT_GETS"
   HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
   assert_status 0 "$collect_rc"
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nlate result' ]
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nlate result' "$collect_out"
   # A message that merely mentions the timeout is not a timeout.
   reset_logs
   collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
@@ -3012,7 +3052,7 @@ pane_layout_apply_stops_on_mismatch() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected a non-zero exit for a mismatching layout\n' >&2
+    printf 'expected a non-zero exit for a mismatching layout, got %s\n' "$status" >&2
     return 1
   }
   case "$error" in
@@ -3033,7 +3073,7 @@ pane_layout_apply_stops_on_mismatch() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected a non-zero exit for a rejected split\n' >&2
+    printf 'expected a non-zero exit for a rejected split, got %s\n' "$status" >&2
     return 1
   }
   case "$error" in
@@ -3632,7 +3672,7 @@ expect_markdown_failure() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected the markdown link check to fail for %s\n' "$root" >&2
+    printf 'expected the markdown link check to fail for %s, got %s\n' "$root" "$status" >&2
     return 1
   }
   case "$output" in
@@ -3752,6 +3792,21 @@ assertions_are_enforced() {
   set -e
   assert_status 1 "$status"
   grep -Fq 'expected [a], got [b]' <<< "$err"
+
+  # A comparison whose actual value could not be measured is not a pass.
+  set +e
+  err="$(assert_number 1 '' 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected 1, got a non-numeric value []' <<< "$err"
+
+  set +e
+  err="$(assert_contains 'abc' 'z' 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected to find [z], got [abc]' <<< "$err"
 
   # A firing refutation names the test, its own call site, and the pattern, so
   # a failing run does not depend on the last PASS line to locate the assertion.
