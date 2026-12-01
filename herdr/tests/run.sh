@@ -62,8 +62,9 @@ trap 'rm -rf "$TEST_TMP"' EXIT
 
 # Repository fixtures behind the fake `herdr workspace list`. wG is the parent
 # checkout of repo-alpha, wB and wC are its linked worktrees, wD is a second
-# checkout of repo-alpha, wE is a different repository, and wF has no worktree
-# information at all.
+# checkout of repo-alpha, wE is a different repository, and wF is a plain
+# workspace: real herdr leaves the `worktree` key out for it, as here
+# (golden/workspace-list.json).
 REPO_ALPHA="$TEST_TMP/repo-alpha"
 REPO_BETA="$TEST_TMP/repo-beta"
 WORKTREE_B="$TEST_TMP/worktrees/feat-b"
@@ -193,13 +194,13 @@ case "${1:-}" in
           session_field=',"agent_session":{"agent":"pi","kind":"path","value":""}'
         fi
         if [ "${HERDR_TEST_PANE_NO_FOREGROUND:-0}" = 1 ]; then
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s"%s}},"type":"pane_info"}\n' \
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s"%s},"type":"pane_info"}}\n' \
             "${3:-}" "$pane_cwd" "$session_field"
         elif [ "${HERDR_TEST_PANE_EMPTY_FOREGROUND:-0}" = 1 ]; then
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":""%s}},"type":"pane_info"}\n' \
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":""%s},"type":"pane_info"}}\n' \
             "${3:-}" "$pane_cwd" "$session_field"
         else
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":"%s"%s}},"type":"pane_info"}\n' \
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":"%s"%s},"type":"pane_info"}}\n' \
             "${3:-}" "$pane_cwd" "$pane_cwd" "$session_field"
         fi
         ;;
@@ -273,7 +274,7 @@ case "${1:-}" in
         pane_id="$HERDR_WORKSPACE_ID:p$id"
         printf '%s|%s|%s|%s|%s|%s\n' "$pane_id" "$tab_id" "$new_x" "$new_y" "$new_w" "$new_h" >> "$HERDR_TEST_STATE/panes"
         printf '%s|%s|%s|%s|%s|%s|%s\n' "$tab_id" "$direction" "$ratio" "$x" "$y" "$w" "$h" >> "$HERDR_TEST_STATE/splits"
-        printf '{"id":"cli:pane:split","result":{"pane":{"pane_id":"%s","tab_id":"%s","workspace_id":"%s"},"type":"pane_split"}}\n' \
+        printf '{"id":"cli:pane:split","result":{"pane":{"pane_id":"%s","tab_id":"%s","workspace_id":"%s"},"type":"pane_info"}}\n' \
           "$pane_id" "$tab_id" "$HERDR_WORKSPACE_ID"
         ;;
       rename)
@@ -303,7 +304,7 @@ case "${1:-}" in
     pane_id="$HERDR_WORKSPACE_ID:p$id"
     printf '%s|%s|0|0|%s|%s\n' "$tab_id" "$label" "$area_w" "$area_h" >> "$HERDR_TEST_STATE/tabs"
     printf '%s|%s|0|0|%s|%s\n' "$pane_id" "$tab_id" "$area_w" "$area_h" >> "$HERDR_TEST_STATE/panes"
-    printf '{"id":"cli:tab:create","result":{"tab":{"tab_id":"%s","label":"%s","workspace_id":"%s"},"root_pane":{"pane_id":"%s","tab_id":"%s","workspace_id":"%s"},"type":"tab_create"}}\n' \
+    printf '{"id":"cli:tab:create","result":{"tab":{"tab_id":"%s","label":"%s","workspace_id":"%s"},"root_pane":{"pane_id":"%s","tab_id":"%s","workspace_id":"%s"},"type":"tab_created"}}\n' \
       "$tab_id" "$label" "$HERDR_WORKSPACE_ID" "$pane_id" "$tab_id" "$HERDR_WORKSPACE_ID"
     ;;
   agent)
@@ -400,8 +401,10 @@ case "${1:-}" in
         # A scripted sequence for the collector: line N of
         # $HERDR_TEST_AGENT_GETS answers call N, and the last line answers
         # every later call. A missing file is an unknown agent.
+        # A server error is JSON on stderr with stdout empty and exit status 1,
+        # as the real CLI reports it (golden/agent-get-not-found.json).
         [ -s "$HERDR_TEST_AGENT_GETS" ] || {
-          printf '{"error":{"code":"agent_not_found","message":"agent target %s not found"},"id":"cli:agent:get"}\n' "${3:-}"
+          printf '{"error":{"code":"agent_not_found","message":"agent target %s not found"},"id":"cli:agent:get"}\n' "${3:-}" >&2
           exit 1
         }
         get_count=0
@@ -437,7 +440,7 @@ case "${1:-}" in
       wait)
         printf '%s\n' "$*" >> "$HERDR_TEST_WAITS"
         if [ -n "${HERDR_TEST_WAIT_ERROR:-}" ]; then
-          printf '{"error":{"code":"%s","message":"wait failed"},"id":"cli:agent:wait"}\n' "$HERDR_TEST_WAIT_ERROR"
+          printf '{"error":{"code":"%s","message":"wait failed"},"id":"cli:agent:wait"}\n' "$HERDR_TEST_WAIT_ERROR" >&2
         else
           printf '{"id":"cli:agent:wait","result":{"agent":{"agent":"claude","agent_status":"%s","pane_id":"%s"},"type":"agent_info"}}\n' \
             "${HERDR_TEST_AGENT_STATUS:-idle}" "${3:-}"
@@ -620,7 +623,7 @@ export HERDR_TEST_TAB_AREA='247x47'
 : > "$HERDR_TEST_CLAUDE_CALLS"
 rm -f "$HERDR_SCOPE_FILE"
 printf '%s\n' \
-  '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","label":"bob","pane_id":"wG:p1","workspace_id":"wG"}},"type":"pane_info"}' \
+  '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","label":"bob","pane_id":"wG:p1","workspace_id":"wG"},"type":"pane_info"}}' \
   > "$HERDR_TEST_PANE_JSON"
 
 pass_count=0
@@ -1053,9 +1056,15 @@ parent_collect_fails_closed() {
 COLLECT_BASELINE='{"agent":"agy","pane_id":"wG:p2","revision":0,"state_change_seq":100,"terminal_id":"term_a","workspace_id":"wG"}'
 
 # collect_agent <status> <state_change_seq> <completion_seq|null> [terminal-id] [revision]
+# collect_agent <status> <state_change_seq> <completion_seq|null> [terminal] [revision]
+# The real CLI leaves completion_seq out until a turn has completed
+# (golden/agent-get-fresh.json, golden/agent-get-working.json), so `null` here
+# means the key is absent, not a JSON null.
 collect_agent() {
-  printf '{"id":"cli:agent:get","result":{"agent":{"agent":"agy","agent_status":"%s","completion_seq":%s,"interactive_ready":true,"pane_id":"wG:p2","revision":%s,"state_change_seq":%s,"terminal_id":"%s","workspace_id":"wG"},"type":"agent_info"}}\n' \
-    "$1" "$3" "${5:-0}" "$2" "${4:-term_a}"
+  local completion=''
+  [ "$3" = null ] || completion="\"completion_seq\":$3,"
+  printf '{"id":"cli:agent:get","result":{"agent":{"agent":"agy","agent_status":"%s",%s"interactive_ready":true,"pane_id":"wG:p2","revision":%s,"state_change_seq":%s,"terminal_id":"%s","workspace_id":"wG"},"type":"agent_info"}}\n' \
+    "$1" "$completion" "${5:-0}" "$2" "${4:-term_a}"
 }
 
 # A turn that finished after the delegation: the state before and after the read.
@@ -2832,7 +2841,7 @@ cli_failure_is_propagated() {
 parent_display_name_fallbacks() {
   local prompt='run the child'
   printf '%s\n' \
-    '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","pane_id":"wG:p1","workspace_id":"wG"}},"type":"pane_info"}' \
+    '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","pane_id":"wG:p1","workspace_id":"wG"},"type":"pane_info"}}' \
     > "$HERDR_TEST_PANE_JSON"
   HERDR_TEST_RC=0 "$PARENT_SCRIPT" wG:p2 "$prompt"
   grep -Fqx 'Direct parent pane for result return: wG:p1 (pi)' "$HERDR_TEST_MESSAGE"
@@ -2843,7 +2852,7 @@ parent_display_name_fallbacks() {
 
 python3_isolation() {
   printf '%s\n' \
-    '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","label":"bob","pane_id":"wG:p1","workspace_id":"wG"}},"type":"pane_info"}' \
+    '{"id":"cli:pane:get","result":{"pane":{"agent":"pi","label":"bob","pane_id":"wG:p1","workspace_id":"wG"},"type":"pane_info"}}' \
     > "$HERDR_TEST_PANE_JSON"
   local hostile="$TEST_TMP/hostile-cwd"
   local marker="$TEST_TMP/jsonpy-executed"
@@ -3983,6 +3992,175 @@ assertions_are_enforced() {
 }
 
 # ---------------------------------------------------------------------------
+# Recorded real responses (golden/). The fake herdr above is written from the
+# same understanding as the scripts, so it cannot disagree with them. These two
+# tests hold it against what a real herdr sent: golden/*.json were recorded by
+# `smoke.sh --record` (see golden/README.md) and are the only part of this suite
+# that was not written by us.
+# ---------------------------------------------------------------------------
+
+GOLDEN_DIR="$SCRIPT_DIR/golden"
+
+# shape_of: one `path:type` line per node of every JSON document on stdin, with
+# array indexes folded to `[]`. Only which fields exist and what kind of value
+# each holds is compared, except for the two fields that name the response: a
+# `type` or `code` string keeps its value (`result.type:string=pane_info`),
+# because a wrong name there is exactly what a self-consistent fake gets wrong.
+# `agent_session.kind` is not pinned: it depends on the agent (Pi reports `path`),
+# and the fake's `id` and empty variants are the launcher's defensive inputs.
+shape_of() {
+  jq -r '. as $doc | paths | . as $path | ($doc | getpath($path)) as $value
+    | (($path | map(if type == "number" then "[]" else . end) | join(".")) + ":" + ($value | type)
+       + (if ($path | last | IN("type", "code")) and ($value | type) == "string" then "=" + $value else "" end))' \
+    | LC_ALL=C sort -u
+}
+
+golden_shape() { # <name>...; the shapes of the recorded responses with these names
+  local name
+  for name in "$@"; do
+    cat "$GOLDEN_DIR/$name.json"
+  done | shape_of
+}
+
+# assert_shape_in_golden <description> <response> <golden name>...
+# Every field the fake sends must exist, with the same kind of value, in at least
+# one recorded response. The fake may leave fields out (it is smaller than the
+# real thing); it may not invent them.
+assert_shape_in_golden() {
+  local description="$1" actual="$2" invented
+  shift 2
+  invented="$(LC_ALL=C comm -13 <(golden_shape "$@") <(shape_of <<< "$actual"))"
+  if [ -n "$invented" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+      "$description: the fake sends fields the real CLI never sent: $(tr '\n' ' ' <<< "$invented")"
+  fi
+}
+
+mock_responses_match_recorded_real_output() {
+  local out err
+  # The comparison itself must be able to fail.
+  expect_refused 'a field the real CLI never sent' \
+    assert_shape_in_golden 'self-test' '{"result":{"pane":{"invented":1}}}' pane-get-shell
+  expect_refused 'a value of another kind than the real CLI sent' \
+    assert_shape_in_golden 'self-test' '{"result":{"pane":{"pane_id":7}}}' pane-get-shell
+  expect_refused 'a name the real CLI never used' \
+    assert_shape_in_golden 'self-test' '{"result":{"type":"pane_split"}}' pane-split
+  assert_shape_in_golden 'a subset is accepted' '{"result":{"pane":{"pane_id":"w1:p1"}}}' pane-get-shell
+
+  # pane get: the parent fixture, and any other pane with each session record.
+  assert_shape_in_golden 'pane get of the parent fixture' "$(<"$HERDR_TEST_PANE_JSON")" pane-get-agent
+  reset_logs
+  out="$(herdr pane get wG:p2)"
+  assert_shape_in_golden 'pane get of another pane' "$out" pane-get-shell pane-get-agent
+  out="$(HERDR_TEST_PI_SESSION_KIND=id herdr pane get wG:p2)"
+  assert_shape_in_golden 'pane get with an id session record' "$out" pane-get-agent
+  out="$(HERDR_TEST_PANE_EMPTY_FOREGROUND=1 herdr pane get wG:p2)"
+  assert_shape_in_golden 'pane get with an empty foreground' "$out" pane-get-shell
+  out="$(HERDR_TEST_PANE_NO_FOREGROUND=1 herdr pane get wG:p2)"
+  assert_shape_in_golden 'pane get without a foreground' "$out" pane-get-shell
+
+  # agent get: every state the collector tests use.
+  assert_shape_in_golden 'agent get, fresh' "$(collect_agent idle 100 null)" agent-get-fresh agent-get-idle agent-get-working agent-get-done
+  assert_shape_in_golden 'agent get, working' "$(collect_agent working 101 null)" agent-get-working agent-get-fresh
+  assert_shape_in_golden 'agent get, done' "$(collect_agent done 105 105)" agent-get-done agent-get-idle
+
+  # agent wait and the server errors: JSON on stderr, stdout empty, exit 1.
+  out="$(herdr agent wait wG:p2)"
+  assert_shape_in_golden 'agent wait' "$out" agent-wait-ok
+  set +e
+  out="$(HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout herdr agent wait wG:p2 2>/dev/null)"
+  err="$(HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout herdr agent wait wG:p2 2>&1 >/dev/null)"
+  set -e
+  assert_equal '' "$out" 'a server error leaves stdout empty'
+  assert_shape_in_golden 'agent wait timeout' "$err" agent-wait-timeout
+  : > "$HERDR_TEST_AGENT_GETS"
+  set +e
+  out="$(herdr agent get wG:p2 2>/dev/null)"
+  err="$(herdr agent get wG:p2 2>&1 >/dev/null)"
+  set -e
+  assert_equal '' "$out" 'an unknown agent leaves stdout empty'
+  assert_shape_in_golden 'agent get of an unknown agent' "$err" agent-get-not-found
+
+  # pane layout, pane split, tab create.
+  reset_layout_state 247x47 0 0 247 47
+  assert_shape_in_golden 'pane layout' "$(herdr pane layout --pane wG:p1)" pane-layout
+  assert_shape_in_golden 'pane split' "$(herdr pane split --pane wG:p1 --direction right --ratio 0.5 --no-focus)" pane-split
+  assert_shape_in_golden 'tab create' "$(herdr tab create --workspace wG --label x --no-focus)" tab-create
+
+  # workspace list: the fixture behind every scope test.
+  assert_shape_in_golden 'workspace list' "$(<"$HERDR_TEST_WORKSPACES")" workspace-list
+}
+
+# Fields the scripts read from a herdr response: <script>|<golden>[,<golden>]|<field shape>
+# Each must exist in the recorded real output, and the script must still name the
+# last key, so a declaration cannot outlive the code that needed it.
+SCRIPT_READS='
+parent-delegate-async.sh|pane-get-agent|result.pane.label:string
+parent-delegate-async.sh|pane-get-agent|result.pane.agent:string
+start-agent.sh|pane-get-shell|result.pane.cwd:string
+start-agent.sh|pane-get-shell|result.pane.foreground_cwd:string
+start-agent.sh|pane-get-agent|result.pane.agent_session.kind:string
+start-agent.sh|pane-get-agent|result.pane.agent_session.value:string
+start-agent.sh|agent-wait-ok|result.agent.agent_status:string
+parent-collect-result.sh|agent-get-done|result.agent.pane_id:string
+parent-collect-result.sh|agent-get-done|result.agent.workspace_id:string
+parent-collect-result.sh|agent-get-done|result.agent.terminal_id:string
+parent-collect-result.sh|agent-get-done|result.agent.agent:string
+parent-collect-result.sh|agent-get-done|result.agent.revision:number
+parent-collect-result.sh|agent-get-done|result.agent.state_change_seq:number
+parent-collect-result.sh|agent-get-done|result.agent.completion_seq:number
+parent-collect-result.sh|agent-get-done|result.agent.interactive_ready:boolean
+parent-collect-result.sh|agent-get-done|result.agent.agent_status:string
+parent-collect-result.sh|agent-get-done|result.agent.agent_session:object
+parent-collect-result.sh|agent-wait-timeout|error.code:string=timeout
+pane-layout.sh|pane-layout|result.layout.area.x:number
+pane-layout.sh|pane-layout|result.layout.area.y:number
+pane-layout.sh|pane-layout|result.layout.area.width:number
+pane-layout.sh|pane-layout|result.layout.area.height:number
+pane-layout.sh|pane-layout|result.layout.panes.[].pane_id:string
+pane-layout.sh|pane-layout|result.layout.panes.[].rect.x:number
+pane-layout.sh|pane-layout|result.layout.panes.[].rect.y:number
+pane-layout.sh|pane-layout|result.layout.panes.[].rect.width:number
+pane-layout.sh|pane-layout|result.layout.panes.[].rect.height:number
+pane-layout.sh|pane-layout|result.layout.tab_id:string
+pane-layout.sh|pane-layout|result.layout.workspace_id:string
+pane-layout.sh|tab-create|result.tab.tab_id:string
+pane-layout.sh|tab-create|result.root_pane.pane_id:string
+pane-layout.sh|pane-split|result.pane.pane_id:string
+lib/scope.sh|workspace-list|result.workspaces.[].workspace_id:string
+lib/scope.sh|workspace-list|result.workspaces.[].worktree.repo_root:string
+lib/scope.sh|workspace-list|result.workspaces.[].worktree.is_linked_worktree:boolean
+'
+
+scripts_read_only_recorded_fields() {
+  local line script golden field key shapes count=0
+  while IFS='|' read -r script golden field; do
+    [ -n "$script" ] || continue
+    count=$((count + 1))
+    # shellcheck disable=SC2086
+    shapes="$(golden_shape ${golden//,/ })"
+    case "
+$shapes
+" in
+      *"
+$field
+"*) ;;
+      *) report_failure "${BASH_SOURCE[0]}" "$LINENO" "$script reads $field, which the recorded real output ($golden) does not have" ;;
+    esac
+    key="${field%:*}"
+    key="${key##*.}"
+    if ! grep -Fq -- "$key" "$HERDR_DIR/scripts/$script"; then
+      report_failure "${BASH_SOURCE[0]}" "$LINENO" "$script no longer names $key, so the declaration of $field is stale"
+    fi
+  done <<< "$SCRIPT_READS"
+  assert_at_least 30 "$count" 'declared reads'
+  # A plain workspace carries no `worktree` key at all, which scope.sh reads as
+  # "no repository"; the fixture's wF is such a workspace.
+  jq -e '.result.workspaces | map(has("worktree") | not) | any' "$GOLDEN_DIR/workspace-list.json" >/dev/null
+  jq -e '.result.workspaces | map(has("worktree") | not) | any' "$HERDR_TEST_WORKSPACES" >/dev/null
+}
+
+# ---------------------------------------------------------------------------
 # Real-time checks (`run.sh --realtime`). Their subject is the machine's own
 # clock: they start real sleeps and the real `timeout`, so how long they take is
 # part of what they observe. Everything else about the same behavior is covered
@@ -4055,7 +4233,7 @@ if [ "$suite" = realtime ]; then
   exit 0
 fi
 
-expected_count=56
+expected_count=58
 
 run_test parent_success
 run_test parent_collect_prompt
@@ -4112,6 +4290,8 @@ run_test markdown_same_file_anchor_is_checked
 run_test markdown_file_anchor_is_checked
 run_test markdown_other_skill_heading_rename_is_rejected
 run_test markdown_code_examples_are_ignored
+run_test mock_responses_match_recorded_real_output
+run_test scripts_read_only_recorded_fields
 run_test assertions_are_enforced
 
 [ "$pass_count" -eq "$expected_count" ] || {
