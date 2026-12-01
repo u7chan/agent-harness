@@ -94,6 +94,18 @@ git worktree root, and [the Herdr skill](herdr/SKILL.md#claude-trust-approval)
 owns the conditions under which an agent may run it and what the record
 approves.
 
+Antigravity CLI (`agy`) workspace trust never writes
+`~/.gemini/antigravity-cli/settings.json`. `herdr/scripts/start-agy.sh` checks
+that file read-only (`herdr/scripts/lib/agy-trust.sh`), enforces delegation
+scope, refuses `--dangerously-skip-permissions` and `--settings` collisions, and
+passes session-only `--settings '{"trustedWorkspaces":["<realpath>"]}'` only
+when an explicit trust boundary (`--trust-workspace`, `--trust-under <dir>`, or
+`--trust-parent-worktree`) authorizes the pane's canonical directory. The
+consent rules live in
+[the Herdr skill](herdr/SKILL.md#antigravity-workspace-trust), and the contract
+and direct-shell wrapper guide live in
+[Antigravity workspace trust](herdr/references/agy-workspace-trust.md).
+
 ## Install
 
 The skills are distributed from a pinned git tree by `scripts/skill-distribution/dist.sh`. No harness CLI is required, and the command refuses a revision that is not reachable from `origin/main`. On a new machine, clone this repository at a merged revision once and run the command from that clone:
