@@ -1,5 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -E
+
+# A failing assertion reports which test, which line, and which command failed.
+# Assertions that `!` or `||` would exempt from errexit go through the refute
+# helpers below instead, so that a refutation cannot fail unnoticed.
+current_test=''
+failure_reported=''
+on_error() { # <status> <line> <command>
+  case "$-" in *e*) ;; *) failure_reported=''; return 0 ;; esac
+  # A helper that already named the assertion leaves its own `return` silent.
+  # Any other `return` is a failure nobody has explained yet, so it is
+  # reported with its line.
+  if [ -n "$failure_reported" ] && [ "${3%% *}" = return ]; then
+    failure_reported=''
+    return 0
+  fi
+  failure_reported=''
+  printf 'FAIL: %s: %s:%s: %s (exit %s)\n' \
+    "$current_test" "${BASH_SOURCE[1]}" "$2" "$3" "$1" >&2
+}
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -527,15 +548,162 @@ pass() {
   printf 'PASS: %s\n' "$1"
 }
 
+report_failure() { # <source> <line> <description>; names the test and the call site
+  printf 'FAIL: %s: %s:%s: %s\n' "$current_test" "$1" "$2" "$3" >&2
+  failure_reported=1
+  return 1
+}
+
+fail() { # <description>; stop the test with a reason
+  report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1"
+}
+
+refute() { # <description> <command...>; the command must not succeed
+  local description="$1"
+  shift
+  if "$@"; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$description"
+  fi
+}
+
+refute_in() { # <description> <pattern> <file>; the file has no line matching the pattern
+  local status=0
+  grep -q -- "$2" "$3" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: $3 matched $2"
+  elif [ "$status" -gt 1 ]; then
+    # A refutation on a file that cannot be read would otherwise pass.
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: cannot read $3 (grep exit $status)"
+  fi
+}
+
+refute_stdin() { # <description> <pattern>; stdin has no line matching the pattern
+  local status=0
+  grep -q -- "$2" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: matched $2"
+  elif [ "$status" -gt 1 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: cannot search for $2 (grep exit $status)"
+  fi
+}
+
+refute_call() { # <command>; the fake herdr never received the command
+  local status=0
+  grep -q -- "^$1" "$HERDR_TEST_CALLS" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "the fake herdr ran $1"
+  elif [ "$status" -gt 1 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "cannot read $HERDR_TEST_CALLS (grep exit $status)"
+  fi
+}
+
+expect_refused() { # <description> <command...>; the refutation must stop the test
+  local description="$1"
+  shift
+  local status
+  set +e
+  ( "$@" ) 2>/dev/null
+  status=$?
+  set -e
+  if [ "$status" -ne 1 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+      "$description: expected the refutation to stop the test, got exit $status"
+  fi
+}
+
+assert_status() { # <expected> <actual> [description]; the exit status must match
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected exit $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -ne "$1" ]; then
+    # The errexit report quotes the unexpanded command, so the status this
+    # comparison saw is named here instead.
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+      "${3:+$3: }expected exit $1, got $2"
+  fi
+}
+
+assert_number() { # <expected> <actual> [description]; the numbers must match
+  case "$2" in
+    ''|*[!0-9]*)
+      # A count that could not be measured is not a passing count.
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -ne "$1" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+      "${3:+$3: }expected $1, got $2"
+  fi
+}
+
+assert_at_least() { # <minimum> <actual> [description]; the number must reach the minimum
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected at least $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -lt "$1" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "${3:+$3: }expected at least $1, got $2"
+  fi
+}
+
+assert_at_most() { # <maximum> <actual> [description]; the number must stay within the maximum
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected at most $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -gt "$1" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "${3:+$3: }expected at most $1, got $2"
+  fi
+}
+
+assert_equal() { # <expected> <actual> [description]; the strings must match
+  if [ "$1" != "$2" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+      "${3:+$3: }expected [$1], got [$2]"
+  fi
+}
+
+assert_contains() { # <value> <expected substring> [description]; the value must contain it
+  case "$1" in
+    *"$2"*) return 0 ;;
+  esac
+  report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+    "${3:+$3: }expected to find [$2], got [$1]"
+}
+
+refute_contains() { # <value> <forbidden substring> [description]; the value must not contain it
+  case "$1" in
+    *"$2"*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }the value must not contain [$2], got [$1]"
+      ;;
+  esac
+}
+
 expect_rc() {
   local expected="$1"
   shift
   local actual
+  local source="${BASH_SOURCE[1]}" line="${BASH_LINENO[0]}"
   set +e
   "$@" >/dev/null 2>&1
   actual=$?
   set -e
-  [ "$actual" -eq "$expected" ]
+  if [ "$actual" -ne "$expected" ]; then
+    report_failure "$source" "$line" "expected exit $expected, got $actual"
+  fi
 }
 
 expect_scope_reject() {
@@ -563,7 +731,7 @@ expect_scope_reject() {
 assert_file_eq() {
   local expected="$1"
   local file="$2"
-  [ "$(<"$file")" = "$expected" ]
+  assert_equal "$expected" "$(<"$file")" "$file"
 }
 
 reset_logs() {
@@ -719,12 +887,15 @@ parent_success() {
   message="$(<"$HERDR_TEST_MESSAGE")"
   case "$message" in
     "$prompt"*) ;;
-    *) return 1 ;;
+    *) fail "the child prompt is not the delegated task: [${message:0:60}]" ;;
   esac
-  [[ "$message" == *'Direct parent pane for result return: wG:p1 (bob)'* ]]
+  assert_contains "$message" 'Direct parent pane for result return: wG:p1 (bob)'
   local return_command="\"${CHILD_SCRIPT}\" \"wG:p1\" <completed|blocked> \"<body>\""
-  [[ "$CHILD_SCRIPT" = /* ]]
-  [[ "$message" == *"$return_command"* ]]
+  case "$CHILD_SCRIPT" in
+    /*) ;;
+    *) fail "the child script path is not absolute: [$CHILD_SCRIPT]" ;;
+  esac
+  assert_contains "$message" "$return_command"
 }
 
 parent_collect_prompt() {
@@ -741,11 +912,19 @@ parent_collect_prompt() {
   assert_file_eq wG:p2 "$HERDR_TEST_TARGET"
   assert_file_eq 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
   message="$(<"$HERDR_TEST_MESSAGE")"
-  [[ "$message" == "$prompt"$'\n\n'* ]]
-  [[ "$message" == *"The result ID for this request is $result_id."* ]]
-  [[ "$message" == *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>' ]]
-  [[ "$message" != *"result_id: $result_id"* && "$message" != *"result_end: $result_id"* ]]
-  [[ "$message" != *'child-return-result.sh'* && "$message" != *'wG:p1'* ]]
+  case "$message" in
+    "$prompt"$'\n\n'*) ;;
+    *) fail "the delegation prompt does not start with the task: [$message]" ;;
+  esac
+  assert_contains "$message" "The result ID for this request is $result_id."
+  case "$message" in
+    *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>') ;;
+    *) fail "the delegation does not end with the result template: [$message]" ;;
+  esac
+  refute_contains "$message" "result_id: $result_id" 'the delegation never leaks the result ID'
+  refute_contains "$message" "result_end: $result_id" 'the delegation never leaks the result ID'
+  refute_contains "$message" 'child-return-result.sh' 'collection mode needs no return command'
+  refute_contains "$message" 'wG:p1' 'collection mode names no parent pane'
 }
 
 parent_collect_fails_closed() {
@@ -859,16 +1038,16 @@ collect_baseline_mode() {
   reset_logs
   collect_agent done 100 99 > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = "$COLLECT_BASELINE" ]
+  assert_status 0 "$collect_rc"
+  assert_equal "$COLLECT_BASELINE" "$collect_out"
   assert_file_eq 'agent get wG:p2' "$HERDR_TEST_CALLS"
 
   # A session that already exists is part of the identity.
   collect_agent idle 100 99 | sed 's/"agent_status"/"agent_session":{"agent":"agy","kind":"id","value":"s1"},"agent_status"/' \
     > "$HERDR_TEST_AGENT_GETS"
   collect_run --baseline wG:p2
-  [ "$collect_rc" -eq 0 ]
-  [[ "$collect_out" == *'"agent_session":{"agent":"agy","kind":"id","value":"s1"}'* ]]
+  assert_status 0 "$collect_rc"
+  assert_contains "$collect_out" '"agent_session":{"agent":"agy","kind":"id","value":"s1"}'
 
   # A child that is busy, blocked, or unreadable is refused before the delegation.
   collect_agent working 100 null > "$HERDR_TEST_AGENT_GETS"
@@ -910,8 +1089,8 @@ collect_accepts_complete_answer() {
   collect_settled_gets
   collect_answer task-7 completed 'first line' '  indented' 'last line' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = "$expected" ]
+  assert_status 0 "$collect_rc"
+  assert_equal "$expected" "$collect_out"
   [ -z "$collect_err" ]
   # State is read before and after the output, in one window.
   assert_file_eq $'agent get wG:p2\nagent read wG:p2\nagent get wG:p2' "$HERDR_TEST_CALLS"
@@ -923,16 +1102,16 @@ collect_accepts_complete_answer() {
   collect_settled_gets
   collect_answer task-7 blocked 'needs the schema' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = $'result_id: task-7\nstatus: blocked\nbody:\nneeds the schema' ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: blocked\nbody:\nneeds the schema' "$collect_out"
 
   # The child's TUI hard-wraps lines, also inside the markers and the ID.
   reset_logs
   collect_settled_gets
   printf '%s\n' '  result_id: task-' '  7' '  status:' '  comple' '  ted' '  body:' '  wrapped' '  text' '  result_end:' '  task-' '  7' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nwrapped\ntext' ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nwrapped\ntext' "$collect_out"
 
   # The first body line keeps its own indentation, and control characters
   # from the pane never reach the parent.
@@ -940,8 +1119,8 @@ collect_accepts_complete_answer() {
   collect_settled_gets
   printf '  result_id: task-7\n  status: completed\n  body:\n      deep first\n  plain\r\n  bell\a and\033 escape\n  result_end: task-7\n' | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\n    deep first\nplain\nbell and escape' "$collect_out"
 
   collect_script_only_reads
 }
@@ -1033,7 +1212,7 @@ collect_rejects_state_mismatch() {
   collect_expect 5 'collect-stop: target-changed'
   # A session that first appears after the turn is the first session.
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
+  assert_status 0 "$collect_rc"
   # false is not revision 0: the identity is compared with its type.
   collect_agent done 105 105 term_a false > "$HERDR_TEST_AGENT_GETS"
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
@@ -1063,17 +1242,17 @@ collect_rejects_state_mismatch() {
   collect_settled_gets
   : > "$HERDR_TEST_CALLS"
   collect_run task-7 wG:p3 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   collect_run task-7 wG:p2 'not json'
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   collect_run task-7 wG:p2 '{"pane_id":"wG:p2"}'
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   collect_run task-7 wG:p2 "${COLLECT_BASELINE/\"revision\":0/\"revision\":false}"
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   collect_run task-7 wG:p2 "${COLLECT_BASELINE/\"state_change_seq\":100/\"state_change_seq\":-1}"
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   collect_run task-7 wG:p2 "${COLLECT_BASELINE%\}},\"agent_session\":\"\"}"
-  [ "$collect_rc" -eq 2 ]
+  assert_status 2 "$collect_rc"
   [ ! -s "$HERDR_TEST_CALLS" ]
   expect_rc 1 env HERDR_TEST_READ_RC=1 "$COLLECT_SCRIPT" task-7 wG:p2 "$COLLECT_BASELINE"
   : > "$HERDR_TEST_AGENT_GETS"
@@ -1087,8 +1266,8 @@ collect_rejects_state_mismatch() {
     collect_err="$("$COLLECT_SCRIPT" --baseline wG:p2 2>&1 >/dev/full)"
     collect_rc=$?
     set -e
-    [ "$collect_rc" -eq 1 ]
-    [ "$collect_err" = 'ERROR: unexpected failure (OSError)' ]
+    assert_status 1 "$collect_rc"
+    assert_equal 'ERROR: unexpected failure (OSError)' "$collect_err"
   fi
   for id in '' '-x' 'a b' 'a/b'; do
     expect_rc 2 "$COLLECT_SCRIPT" "$id" wG:p2 "$COLLECT_BASELINE"
@@ -1103,7 +1282,7 @@ collect_rejects_state_mismatch() {
 }
 
 collect_widens_the_read_window() {
-  local i
+  local i reads
   # A long answer in a narrow pane: 450 body lines are above a 200-line window.
   reset_logs
   collect_settled_gets
@@ -1112,10 +1291,10 @@ collect_widens_the_read_window() {
     sed 's/^/  /' "$MOCK_LOG/long-body"
     printf '  result_end: task-7\n'; } | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$(printf '%s\n' "$collect_out" | sed -n '1,4p')" = $'result_id: task-7\nstatus: completed\nbody:\nline 1' ]
-  [ "$(printf '%s\n' "$collect_out" | tail -n 1)" = 'line 450' ]
-  [ "$(printf '%s\n' "$collect_out" | wc -l)" -eq 453 ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nline 1' "$(printf '%s\n' "$collect_out" | sed -n '1,4p')"
+  assert_equal 'line 450' "$(printf '%s\n' "$collect_out" | tail -n 1)"
+  assert_number 453 "$(printf '%s\n' "$collect_out" | wc -l)"
   # Each widening reads the same pane again, and the state is checked once at the end.
   assert_file_eq $'agent read wG:p2 --source recent-unwrapped --lines 200\nagent read wG:p2 --source recent-unwrapped --lines 400\nagent read wG:p2 --source recent-unwrapped --lines 800' \
     "$HERDR_TEST_AGENT_READS"
@@ -1129,17 +1308,18 @@ collect_widens_the_read_window() {
     sed 's/^/  /' "$MOCK_LOG/long-body"
     printf '  result_end: task-7\n'; } | collect_pane
   HERDR_TEST_READ_JOIN=1 collect_run task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$(printf '%s\n' "$collect_out" | sed -n 2p)" = 'status: completed' ]
-  [[ "$collect_out" == *'line 450'* ]]
-  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -ge 3 ]
+  assert_status 0 "$collect_rc"
+  assert_equal 'status: completed' "$(printf '%s\n' "$collect_out" | sed -n 2p)"
+  assert_contains "$collect_out" 'line 450'
+  reads="$(wc -l < "$HERDR_TEST_AGENT_READS")"
+  assert_at_least 3 "$reads" 'agent reads'
   # Widening stops when a wider window shows nothing new.
   reset_logs
   collect_settled_gets
   printf '%s\n' '  some tail' '  result_end: task-7' | collect_pane
   HERDR_TEST_READ_JOIN=1 collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 5 'collect-stop: start-missing'
-  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -eq 2 ]
+  assert_number 2 "$(wc -l < "$HERDR_TEST_AGENT_READS")"
 
   # The window is capped: an answer whose head is further up is not adopted.
   reset_logs
@@ -1149,14 +1329,15 @@ collect_widens_the_read_window() {
     printf '  result_end: task-7\n'; } | collect_pane
   collect_run task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 5 'collect-stop: read-limit'
-  [ "$(tail -n 1 "$HERDR_TEST_AGENT_READS")" = 'agent read wG:p2 --source recent-unwrapped --lines 3200' ]
-  [ "$(wc -l < "$HERDR_TEST_AGENT_READS")" -eq 5 ]
+  assert_equal 'agent read wG:p2 --source recent-unwrapped --lines 3200' "$(tail -n 1 "$HERDR_TEST_AGENT_READS")"
+  assert_number 5 "$(wc -l < "$HERDR_TEST_AGENT_READS")"
   # The state is read again before a refusal is trusted.
-  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -eq 2 ]
+  assert_number 2 "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")"
   collect_calls_are_read_only
 }
 
 collect_waits_for_completion() {
+  local wait_timeout agent_gets
   reset_logs
   collect_answer task-7 completed 'result' | collect_pane
   # The state seen right after the delegation is still the idle one; the turn
@@ -1165,15 +1346,16 @@ collect_waits_for_completion() {
   { collect_agent idle 100 null; collect_agent working 101 null; collect_agent done 105 105; collect_agent done 105 105; } \
     > "$HERDR_TEST_AGENT_GETS"
   collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nresult' ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nresult' "$collect_out"
   # The turn is polled until it starts, then `agent wait` covers the working state.
-  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   if grep -Evq '^agent wait wG:p2 --timeout [0-9]+$' "$HERDR_TEST_WAITS"; then
     printf 'unexpected agent wait call:\n%s\n' "$(<"$HERDR_TEST_WAITS")" >&2
     return 1
   fi
-  [ "$(awk '{ print $5 }' "$HERDR_TEST_WAITS" | sort -n | tail -n 1)" -le 60000 ]
+  wait_timeout="$(awk '{ print $5 }' "$HERDR_TEST_WAITS" | sort -n | tail -n 1)"
+  assert_at_most 60000 "$wait_timeout" 'wait timeout'
   collect_calls_are_read_only
 
   # A turn that already finished needs no wait.
@@ -1181,7 +1363,7 @@ collect_waits_for_completion() {
   collect_settled_gets
   collect_answer task-7 completed 'result' | collect_pane
   collect_run --wait 60000 task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
+  assert_status 0 "$collect_rc"
   [ ! -s "$HERDR_TEST_WAITS" ]
 
   # The timeout is a pending outcome, not a failure and not a result.
@@ -1189,7 +1371,7 @@ collect_waits_for_completion() {
   collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
   HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 4 'collect-pending: timeout'
-  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   # A child that has not started is looked at once a second, not in a tight
   # loop, and `agent wait` (which matches its idle state at once) is not used.
   reset_logs
@@ -1197,16 +1379,17 @@ collect_waits_for_completion() {
   collect_run --wait 1500 task-7 wG:p2 "$COLLECT_BASELINE"
   collect_expect 4 'collect-pending: timeout'
   [ ! -s "$HERDR_TEST_WAITS" ]
-  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -ge 2 ]
-  [ "$(grep -c '^agent get ' "$HERDR_TEST_CALLS")" -le 5 ]
+  agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS" || true)"
+  assert_at_least 2 "$agent_gets" 'agent gets'
+  assert_at_most 5 "$agent_gets" 'agent gets'
   # A turn that finishes as the wait expires is still collected: the state is
   # read once more before a timeout is reported.
   reset_logs
   collect_answer task-7 completed 'late result' | collect_pane
   { collect_agent working 101 null; collect_agent done 105 105; collect_agent done 105 105; } > "$HERDR_TEST_AGENT_GETS"
   HERDR_TEST_WAIT_RC=1 HERDR_TEST_WAIT_ERROR=timeout collect_run --wait 3000 task-7 wG:p2 "$COLLECT_BASELINE"
-  [ "$collect_rc" -eq 0 ]
-  [ "$collect_out" = $'result_id: task-7\nstatus: completed\nbody:\nlate result' ]
+  assert_status 0 "$collect_rc"
+  assert_equal $'result_id: task-7\nstatus: completed\nbody:\nlate result' "$collect_out"
   # A message that merely mentions the timeout is not a timeout.
   reset_logs
   collect_agent working 101 null > "$HERDR_TEST_AGENT_GETS"
@@ -1305,7 +1488,7 @@ cross_repo_edges_are_rejected() {
   # A workspace without repository information.
   expect_scope_reject repo-mismatch "$PARENT_SCRIPT" wF:p2 'prompt'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 sibling_edges_are_rejected() {
@@ -1320,7 +1503,7 @@ sibling_edges_are_rejected() {
   expect_scope_reject duplicate-checkout env HERDR_WORKSPACE_ID=wD HERDR_PANE_ID=wD:p1 \
     "$CHILD_SCRIPT" wG:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 write_expired_grant() {
@@ -1403,7 +1586,7 @@ grants_allow_undecidable_edges() {
   expect_scope_reject repo-mismatch env HERDR_WORKSPACE_ID=wF HERDR_PANE_ID=wF:p1 \
     "$CHILD_SCRIPT" wG:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 
   # The same --target-repo grant covers both directions once the plain
   # workspace is its source: then the counterpart side reports the granted
@@ -1460,7 +1643,7 @@ workspace_list_failure_is_rejected() {
     env HERDR_TEST_WORKSPACES="$TEST_TMP/no-such-workspaces.json" \
     "$CHILD_SCRIPT" wB:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 self_targets_are_rejected() {
@@ -1471,7 +1654,7 @@ self_targets_are_rejected() {
   expect_scope_reject self-pane env HERDR_WORKSPACE_ID=wB HERDR_PANE_ID=wB:p1 \
     "$PARENT_SCRIPT" wB:p1 'prompt'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 scope_grant_cli() {
@@ -1495,7 +1678,7 @@ scope_grant_cli() {
   # A grant is recorded with mode 0600 and the documented fields.
   id="$("$GRANT_SCRIPT" grant --source wB --target wC --by reviewer --task 'Issue #210' --ttl 3600 | awk '{print $2}')"
   [ -n "$id" ]
-  [ "$(stat -c '%a' "$HERDR_SCOPE_FILE")" = 600 ]
+  assert_equal '600' "$(stat -c '%a' "$HERDR_SCOPE_FILE")"
   python3 - "$HERDR_SCOPE_FILE" "$id" <<'PY'
 import json, sys
 
@@ -1516,10 +1699,10 @@ assert "target_repo_root" not in grant
 assert grant["expires_at"] is not None
 assert grant["expires_at"] > grant["created_at"]
 PY
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $1}')" = "$id" ]
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $3}')" = 'workspace:wC' ]
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $4}')" = 'active' ]
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $7}')" = 'reviewer' ]
+  assert_equal "$id" "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $1}')"
+  assert_equal 'workspace:wC' "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $3}')"
+  assert_equal 'active' "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $4}')"
+  assert_equal 'reviewer' "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $7}')"
 
   # revoke removes exactly that record.
   "$GRANT_SCRIPT" revoke "$id" | grep -Fq "revoked $id"
@@ -1528,8 +1711,8 @@ PY
 
   # A target-repo grant records the resolved repository path, not a workspace.
   id="$("$GRANT_SCRIPT" grant --source wB --target-repo "$REPO_ALPHA/" --by reviewer | awk '{print $2}')"
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $3}')" = "repo:$REPO_ALPHA" ]
-  [ "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $5}')" = 'never' ]
+  assert_equal "repo:$REPO_ALPHA" "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $3}')"
+  assert_equal 'never' "$("$GRANT_SCRIPT" list | awk -F'\t' '{print $5}')"
   "$GRANT_SCRIPT" revoke "$id" >/dev/null
 
   # Without HERDR_SCOPE_FILE, the documented default path is used.
@@ -1537,13 +1720,13 @@ PY
   env -u HERDR_SCOPE_FILE XDG_CONFIG_HOME="$TEST_TMP/xdg" \
     "$GRANT_SCRIPT" grant --source wG --target wB --by reviewer >/dev/null
   [ -f "$TEST_TMP/xdg/herdr/delegation-scope.json" ]
-  [ "$(stat -c '%a' "$TEST_TMP/xdg/herdr/delegation-scope.json")" = 600 ]
+  assert_equal '600' "$(stat -c '%a' "$TEST_TMP/xdg/herdr/delegation-scope.json")"
 
   # A malformed file is reported, never rewritten.
   printf 'not json' > "$HERDR_SCOPE_FILE"
   expect_rc 1 "$GRANT_SCRIPT" grant --source wB --target wC --by reviewer
   expect_rc 1 "$GRANT_SCRIPT" list
-  [ "$(<"$HERDR_SCOPE_FILE")" = 'not json' ]
+  assert_equal 'not json' "$(<"$HERDR_SCOPE_FILE")"
   rm -f "$HERDR_SCOPE_FILE"
 }
 
@@ -1562,9 +1745,9 @@ worktree_team_start_flow() {
   reset_logs
   HERDR_TEST_RC=0 "$START_SCRIPT" wB:p2 impl \
     --provider anthropic --model claude-sonnet-4-5 --thinking high "$task_file"
-  [ "$(wc -l < "$HERDR_TEST_STARTS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_STARTS")"
   grep -Fqx 'agent start impl --kind pi --pane wB:p2 --timeout 60000 -- --provider anthropic --model claude-sonnet-4-5 --thinking high' "$HERDR_TEST_STARTS"
-  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   grep -Fqx 'agent wait wB:p2 --until idle --until done --until blocked --timeout 60000' "$HERDR_TEST_WAITS"
   grep -Fqx 'wB:p2 impl' "$HERDR_TEST_RENAMES"
   assert_file_eq wB:p2 "$HERDR_TEST_TARGET"
@@ -1576,7 +1759,7 @@ worktree_team_start_flow() {
   expect_rc 1 env HERDR_TEST_WAIT_RC=1 "$START_SCRIPT" wB:p2 impl \
     --provider anthropic --model claude-sonnet-4-5 --thinking high "$task_file"
   [ -s "$HERDR_TEST_STARTS" ]
-  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   [ ! -e "$HERDR_TEST_TARGET" ]
 
   # A failed start stops before the wait and the prompt.
@@ -1718,15 +1901,15 @@ worktree_team_start_profile_mode() {
   reset_logs
   err="$(HERDR_TEST_RC=0 PI_CODING_AGENT_DIR="$home" "$START_SCRIPT" wB:p2 orchestrator \
     --role orchestrator --resolver "$TEST_TMP/resolver-ok.sh" "$task_file" 2>&1 >/dev/null)"
-  [ "$(wc -l < "$HERDR_TEST_STARTS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_STARTS")"
   grep -Fqx 'agent start orchestrator --kind pi --pane wB:p2 --timeout 60000 -- --provider openrouter --model anthropic/claude-x --thinking max' "$HERDR_TEST_STARTS"
-  [ "$(wc -l < "$HERDR_TEST_WAITS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_WAITS")"
   grep -Fqx 'wB:p2 orchestrator' "$HERDR_TEST_RENAMES"
   launch='launch: profile=default role=orchestrator harness=pi spec=pi:openrouter/anthropic/claude-x/max spec_source=profile origin=default'
   grep -Fqx "$launch" <<< "$err"
   assert_file_eq wB:p2 "$HERDR_TEST_TARGET"
   grep -Fq 'Goal: coordinate the worktree team' "$HERDR_TEST_MESSAGE"
-  [ "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")" -eq 1 ]
+  assert_number 1 "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")"
   grep -Fqx "$launch" "$HERDR_TEST_MESSAGE"
   awk '/^launch: /{ l=NR } /Direct parent pane for result return/{ r=NR } END { exit !(l && r && l < r) }' "$HERDR_TEST_MESSAGE"
 
@@ -1895,7 +2078,7 @@ FAKE
     --role orchestrator --resolver "$TEST_TMP/resolver-ok.sh" "$claude_task" 2>&1 >/dev/null)"
   rc_claude=$?
   set -e
-  [ "$rc_claude" -eq 1 ]
+  assert_status 1 "$rc_claude"
   grep -Fq "claude-trust: $CLAUDE_UNTRUSTED_DIR が未承認です" <<< "$claude_err"
   [ ! -s "$HERDR_TEST_STARTS" ]
   [ ! -s "$HERDR_TEST_WAITS" ]
@@ -1914,7 +2097,7 @@ FAKE
     "$fake_root/herdr/scripts/worktree-team-start.sh" wB:p2 orchestrator --role orchestrator "$task_file") 2>&1 >/dev/null)"
   rc_unknown=$?
   set -e
-  [ "$rc_unknown" -eq 1 ]
+  assert_status 1 "$rc_unknown"
   grep -Fq 'not a usable role specification: codex:model/high' <<< "$unknown_err"
   [ ! -s "$HERDR_TEST_STARTS" ]
 
@@ -1944,7 +2127,7 @@ FAKE
     "$fake_root/herdr/scripts/worktree-team-start.sh" wB:p2 orchestrator --role orchestrator "$task_file") 2>&1 >/dev/null)"
   grep -Fqx 'agent start orchestrator --kind pi --pane wB:p2 --timeout 60000 -- --provider openrouter --model anthropic/claude-x --thinking max' "$HERDR_TEST_STARTS"
   grep -Fqx 'launch: profile=default role=orchestrator harness=pi spec=pi:openrouter/anthropic/claude-x/max spec_source=profile origin=default' <<< "$pi_err"
-  [ "$(wc -l < "$HERDR_TEST_STARTS")" -eq 1 ]
+  assert_number 1 "$(wc -l < "$HERDR_TEST_STARTS")"
 }
 
 shared_launcher_pi_arguments() {
@@ -1962,7 +2145,7 @@ shared_launcher_pi_arguments() {
   grep -Fqx 'effective: harness=pi provider=openrouter model=anthropic/claude-x effort=- thinking=max permission_requested=- requested=pi:openrouter/anthropic/claude-x/max' <<< "$err"
   [ "$(line_of "$err" '^launch: ')" -lt "$(line_of "$err" '^agent-start-marker$')" ]
   [ "$(line_of "$err" '^agent-start-marker$')" -lt "$(line_of "$err" '^effective: ')" ]
-  ! grep -q '^probe: ' <<< "$err"
+  refute_stdin 'the explicit launch prints no probe line' '^probe: ' <<< "$err"
 
   # A canonical specification from a profile and a legacy unprefixed value are
   # parsed by the shared grammar and launched with the same three flags.
@@ -2045,9 +2228,9 @@ shared_launcher_pi_effective() {
       --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
     rc=$?
     set -e
-    [ "$rc" -eq 1 ]
+    assert_status 1 "$rc"
     grep -Fq 'does not match the requested specification' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$mode: a mismatch stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
   # An unusable agent_session and a record that never appears stop as well.
@@ -2058,9 +2241,9 @@ shared_launcher_pi_effective() {
       --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
     rc=$?
     set -e
-    [ "$rc" -eq 1 ]
+    assert_status 1 "$rc"
     grep -Fq 'usable agent_session path' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$kind: an unusable agent_session stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
   for mode in empty partial no-write; do
@@ -2070,9 +2253,9 @@ shared_launcher_pi_effective() {
       --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
     rc=$?
     set -e
-    [ "$rc" -eq 1 ]
+    assert_status 1 "$rc"
     grep -Fq 'did not report model and thinking values' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$mode: a record without model and thinking stops before reporting effective values" '^effective: ' <<< "$err"
   done
   reset_logs
   set +e
@@ -2080,9 +2263,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Eq 'unreadable entry|initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'an unreadable session record stops before reporting effective values' '^effective: ' <<< "$err"
 
   # Only the first model_change and thinking_level_change are authoritative: a
   # later switch must not win, and a wrong first value is not repaired by a
@@ -2097,8 +2280,8 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
-  ! grep -q '^effective: ' <<< "$err"
+  assert_status 1 "$rc"
+  refute_stdin 'a wrong first value is not repaired by a later match' '^effective: ' <<< "$err"
 
   # The first thinking level is authoritative too.
   reset_logs
@@ -2107,9 +2290,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'does not match the requested specification' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a wrong first thinking level stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A broken initial entry is not skipped for a later matching one.
   reset_logs
@@ -2118,9 +2301,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'unreadable' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a broken initial entry is not skipped for a later match' '^effective: ' <<< "$err"
 
   # More than one JSON value on an initial line is not skipped for a later one.
   reset_logs
@@ -2129,9 +2312,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'multiple entries on one line' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a line with several JSON values is not skipped for a later match' '^effective: ' <<< "$err"
 
   # A conversation entry before both initial values stops the read.
   reset_logs
@@ -2140,9 +2323,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a conversation entry before the initial values stops the read' '^effective: ' <<< "$err"
 
   # A custom_message line is also a conversation boundary and is not parsed.
   reset_logs
@@ -2151,9 +2334,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a custom message before the initial values stops the read' '^effective: ' <<< "$err"
 
   # One deadline covers the path lookup, the probe, and the record. The
   # bounded call itself must stop at the deadline, not after a slow IPC reply.
@@ -2163,8 +2346,8 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
-  ! grep -q '^effective: ' <<< "$err"
+  assert_status 1 "$rc"
+  refute_stdin 'the path lookup and the probe share one deadline' '^effective: ' <<< "$err"
 
   reset_logs
   set +e
@@ -2173,9 +2356,9 @@ shared_launcher_pi_effective() {
     --provider openai-codex --model gpt-6.2-sol --thinking max --probe-timeout 1000 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Eq 'could not be prompted|did not appear|did not report model and thinking values' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a record that appears after the deadline stops the launch' '^effective: ' <<< "$err"
 
   # A record written shortly after readiness is still read within the bound.
   reset_logs
@@ -2199,12 +2382,12 @@ shared_launcher_claude_preflight() {
     --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'Claude is not ready to start: command=auth-status result=unauthenticated' <<< "$err"
-  ! grep -q 'never-printed@example.invalid' <<< "$err"
-  ! grep -q 'email' <<< "$err"
+  refute_stdin 'the auth failure never prints the account email' 'never-printed@example.invalid' <<< "$err"
+  refute_stdin 'the auth failure never mentions the email field' 'email' <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
-  ! grep -q '^pane get ' "$HERDR_TEST_CALLS"
+  refute_call 'pane get '
 
   # The trust file is read-only and fail closed: a missing file, an unreadable
   # file, invalid JSON, an unexpected shape, `false`, and a project without the
@@ -2256,12 +2439,12 @@ shared_launcher_claude_preflight() {
       --permission-mode auto 2>&1 >/dev/null)"
     rc=$?
     set -e
-    [ "$rc" -eq 1 ]
+    assert_status 1 "$rc"
     trusted_path="$(realpath -m -- "$CLAUDE_TRUSTED_DIR")"
     grep -Fqx "claude-trust: $trusted_path が未承認です（state: $expected_state）。人間が \`'$TRUST_SCRIPT' '$trusted_path'\` を実行して承認を記録するか、そのディレクトリで claude を一度起動して TUI で trust を承認してください。手順: herdr/SKILL.md の \"Claude trust approval\"。" <<< "$err"
     [ ! -s "$HERDR_TEST_STARTS" ]
-    ! grep -q '^launch: ' <<< "$err"
-    ! grep -q '^probe: ' <<< "$err"
+    refute_stdin "$case_name: a refused trust prints no launch line" '^launch: ' <<< "$err"
+    refute_stdin "$case_name: a refused trust prints no probe line" '^probe: ' <<< "$err"
     [ "$case_name" != unreadable ] || chmod 600 "$config/.claude.json"
     if [ -e "$config/before" ]; then
       cmp -s "$config/.claude.json" "$config/before"
@@ -2289,17 +2472,17 @@ shared_launcher_claude_preflight() {
     "$LAUNCHER" wB:p2 review --harness claude --model claude-haiku-5-5 --effort high \
     --permission-mode auto 2>&1 >/dev/null)"
   grep -Fqx "agent start review --kind claude --pane wB:p2 --timeout 60000 -- --model claude-haiku-5-5 --effort high --permission-mode auto --settings $settings" "$HERDR_TEST_STARTS"
-  ! grep -q 'dangerously-skip-permissions' <<< "$(<"$HERDR_TEST_STARTS")"
+  refute_stdin 'the launcher never passes a permission-skipping flag' 'dangerously-skip-permissions' < "$HERDR_TEST_STARTS"
   grep -Fqx "probe: $probe" <<< "$err"
   grep -Fqx 'effective: harness=claude provider=- model=claude-haiku-5-5 effort=high thinking=- permission_requested=auto requested=claude:claude-haiku-5-5/high/auto' <<< "$err"
   [ "$(line_of "$err" '^probe: ')" -lt "$(line_of "$err" '^launch: ')" ]
   [ "$(line_of "$err" '^launch: ')" -lt "$(line_of "$err" '^agent-start-marker$')" ]
   [ "$(line_of "$err" '^agent-start-marker$')" -lt "$(line_of "$err" '^effective: ')" ]
-  [ "$(stat -c '%a' "$TMPDIR/agent-harness/claude-spec")" = 700 ]
-  [ "$(stat -c '%a' "$probe")" = 600 ]
-  [ "$(stat -c '%a' "$settings")" = 600 ]
-  [ "$(jq -r '.statusLine.type' "$settings")" = command ]
-  [ "$(jq -r '.statusLine.refreshInterval' "$settings")" = 1 ]
+  assert_equal '700' "$(stat -c '%a' "$TMPDIR/agent-harness/claude-spec")"
+  assert_equal '600' "$(stat -c '%a' "$probe")"
+  assert_equal '600' "$(stat -c '%a' "$settings")"
+  assert_equal 'command' "$(jq -r '.statusLine.type' "$settings")"
+  assert_equal '1' "$(jq -r '.statusLine.refreshInterval' "$settings")"
   command_line="$(jq -r '.statusLine.command' "$settings")"
   grep -Fq 'claude-statusline-probe.sh' <<< "$command_line"
   grep -Fq "$probe" <<< "$command_line"
@@ -2354,9 +2537,9 @@ shared_launcher_claude_verification() {
     --spec-source profile --profile crew --role review 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'the launched Claude model does not match the requested specification: launched=claude-other-9' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude model mismatch stops before reporting effective values' '^effective: ' <<< "$err"
   grep -q '^launch: ' <<< "$err"
 
   # An explicit alias is a one-off: the reported canonical model is the result,
@@ -2386,9 +2569,9 @@ shared_launcher_claude_verification() {
     --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'the launched Claude effort does not match the requested specification: launched=low' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude effort mismatch stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A statusline without .effort.level is "not available", not a value.
   reset_logs
@@ -2398,9 +2581,9 @@ shared_launcher_claude_verification() {
     --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'did not report an effort level' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude record without an effort stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A statusline without .model.id is unusable too.
   reset_logs
@@ -2410,7 +2593,7 @@ shared_launcher_claude_verification() {
     --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'reported no usable model' <<< "$err"
 
   # No write within the bounded wait stops the start and keeps the pane.
@@ -2421,11 +2604,11 @@ shared_launcher_claude_verification() {
     --model claude-haiku-5-5 --effort high --permission-mode auto --probe-timeout 300 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'did not report wB:p2 within 300ms' <<< "$err"
   grep -q '^launch: ' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_stdin 'a launch that never reported a model has no effective line' '^effective: ' <<< "$err"
+  refute_call 'pane close'
 
   # A record from another launch in the same pane is never read as this one's.
   reset_logs
@@ -2435,9 +2618,9 @@ shared_launcher_claude_verification() {
     --model claude-haiku-5-5 --effort high --permission-mode auto --probe-timeout 300 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq "another launch's record" <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin "a stale record from another launch has no effective line" '^effective: ' <<< "$err"
 
   # A blocked agent receives no work: the launcher stops and leaves the pane.
   reset_logs
@@ -2447,10 +2630,10 @@ shared_launcher_claude_verification() {
     --harness claude --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq 'is blocked; resolve the prompt in the pane' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_stdin 'a blocked agent has no effective line' '^effective: ' <<< "$err"
+  refute_call 'pane close'
 }
 
 worktree_team_start_claude_mode() {
@@ -2468,15 +2651,15 @@ worktree_team_start_claude_mode() {
     --model claude-haiku-5-5 --effort high --permission-mode auto "$task_file" 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 0 ]
+  assert_status 0 "$rc"
   grep -Fqx "agent start review --kind claude --pane wB:p2 --timeout 60000 -- --model claude-haiku-5-5 --effort high --permission-mode auto --settings $TMPDIR/agent-harness/claude-spec/wB_p2.settings.json" "$HERDR_TEST_STARTS"
   grep -Fqx 'launch: profile=- role=- harness=claude spec=claude:claude-haiku-5-5/high/auto spec_source=explicit origin=explicit' <<< "$err"
   grep -Fqx 'effective: harness=claude provider=- model=claude-haiku-5-5 effort=high thinking=- permission_requested=auto requested=claude:claude-haiku-5-5/high/auto' <<< "$err"
   grep -Fqx 'wB:p2 review' "$HERDR_TEST_RENAMES"
   assert_file_eq wB:p2 "$HERDR_TEST_TARGET"
   grep -Fq 'Goal: review with Claude' "$HERDR_TEST_MESSAGE"
-  [ "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")" -eq 1 ]
-  [ "$(grep -c '^effective: ' "$HERDR_TEST_MESSAGE")" -eq 1 ]
+  assert_number 1 "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")"
+  assert_number 1 "$(grep -c '^effective: ' "$HERDR_TEST_MESSAGE")"
   awk '/^launch: /{ l=NR } /^effective: /{ e=NR } /Direct parent pane for result return/{ r=NR } END { exit !(l && e && r && l < e && e < r) }' "$HERDR_TEST_MESSAGE"
 
   # Pi now uses the launcher's effective line too, so both lines reach the body.
@@ -2485,8 +2668,8 @@ worktree_team_start_claude_mode() {
     --provider anthropic --model claude-sonnet-4-5 --thinking high "$task_file" 2>&1 >/dev/null)"
   grep -Fqx 'launch: profile=- role=- harness=pi spec=pi:anthropic/claude-sonnet-4-5/high spec_source=explicit origin=explicit' <<< "$err"
   grep -Fqx 'effective: harness=pi provider=anthropic model=claude-sonnet-4-5 effort=- thinking=high permission_requested=- requested=pi:anthropic/claude-sonnet-4-5/high' <<< "$err"
-  [ "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")" -eq 1 ]
-  [ "$(grep -c '^effective: ' "$HERDR_TEST_MESSAGE")" -eq 1 ]
+  assert_number 1 "$(grep -c '^launch: ' "$HERDR_TEST_MESSAGE")"
+  assert_number 1 "$(grep -c '^effective: ' "$HERDR_TEST_MESSAGE")"
   awk '/^launch: /{ l=NR } /^effective: /{ e=NR } /Direct parent pane for result return/{ r=NR } END { exit !(l && e && r && l < e && e < r) }' "$HERDR_TEST_MESSAGE"
 
   # Profile mode resolves a stored Claude role into the same launcher.
@@ -2507,7 +2690,7 @@ worktree_team_start_claude_mode() {
     --resolver "$TEST_TMP/resolver-ok.sh" "$task_file" 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 0 ]
+  assert_status 0 "$rc"
   grep -Fqx 'launch: profile=default role=orchestrator harness=claude spec=claude:claude-haiku-5-5/high/auto spec_source=profile origin=default' <<< "$err"
   grep -Fqx 'effective: harness=claude provider=- model=claude-haiku-5-5 effort=high thinking=- permission_requested=auto requested=claude:claude-haiku-5-5/high/auto' <<< "$err"
   grep -Fqx "$(grep '^launch: ' <<< "$err" | tail -n 1)" "$HERDR_TEST_MESSAGE"
@@ -2522,7 +2705,7 @@ worktree_team_start_claude_mode() {
   [ -s "$HERDR_TEST_STARTS" ]
   [ ! -s "$HERDR_TEST_RENAMES" ]
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_call 'pane close'
 
   unset HERDR_TEST_PANE_CWD
 }
@@ -2560,20 +2743,28 @@ python3_isolation() {
 }
 
 call_counts_are_exactly_once() {
-  [ "$(grep -Ec '^pane ' "$HERDR_TEST_CALLS")" -eq 1 ]
+  assert_number 1 "$(grep -Ec '^pane ' "$HERDR_TEST_CALLS")"
   grep -Fqx 'pane get wG:p1' "$HERDR_TEST_CALLS"
-  [ "$(grep -Ec '^agent prompt ' "$HERDR_TEST_CALLS")" -eq 1 ]
+  assert_number 1 "$(grep -Ec '^agent prompt ' "$HERDR_TEST_CALLS")"
   grep -Fqx 'agent prompt wG:p2' "$HERDR_TEST_CALLS"
 }
 
 wrappers_are_thin() {
-  ! grep -Eq -- '--wait|herdr (workspace|worktree|agent (get|read))' \
-    "$PARENT_SCRIPT" "$CHILD_SCRIPT"
-  ! grep -Eq -- 'herdr (pane|workspace|worktree|agent (get|read))' \
-    "$CHILD_SCRIPT"
+  refute 'the wrappers make no polling or state call' \
+    grep -Eq -- '--wait|herdr (workspace|worktree|agent (get|read))' "$PARENT_SCRIPT" "$CHILD_SCRIPT"
+  refute 'the child wrapper makes no pane or state call' \
+    grep -Eq -- 'herdr (pane|workspace|worktree|agent (get|read))' "$CHILD_SCRIPT"
   # The parent may resolve the display name with exactly one read-only lookup.
   grep -Eq 'herdr pane get' "$PARENT_SCRIPT"
-  ! grep -Eo 'herdr pane [[:alnum:]_-]+' "$PARENT_SCRIPT" | grep -Fxv 'herdr pane get'
+  # A violation names the command that was found: the pipeline's result would
+  # otherwise stay on stdout and be lost with the failing branch.
+  local other_pane_command=''
+  other_pane_command="$(grep -Eo 'herdr pane [[:alnum:]_-]+' "$PARENT_SCRIPT" |
+    grep -Fxv 'herdr pane get' || true)"
+  if [ -n "$other_pane_command" ]; then
+    fail "the parent reads panes with a command other than pane get: ${other_pane_command//$'\n'/, }"
+    return 1
+  fi
   # Success path: one pane get and one agent prompt, no duplicates.
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$PARENT_SCRIPT" wG:p2 'run the child'
@@ -2586,10 +2777,10 @@ wrappers_are_thin() {
   # Same-workspace delegation never consults workspace state.
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$PARENT_SCRIPT" wG:p2 'run the child'
-  ! grep -q '^workspace ' "$HERDR_TEST_CALLS"
+  refute_call 'workspace '
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$CHILD_SCRIPT" wG:p2 completed 'body'
-  ! grep -q '^workspace ' "$HERDR_TEST_CALLS"
+  refute_call 'workspace '
 }
 
 pane_layout_plan_grids() {
@@ -2807,7 +2998,7 @@ pane layout --pane wG:p1
 EOF
 )"
   assert_layout_calls "$expected"
-  ! grep -q '^tab create' "$HERDR_TEST_LAYOUT_CALLS"
+  refute_in 'the apply path creates no new tab' '^tab create' "$HERDR_TEST_LAYOUT_CALLS"
 
   # A caller that does not start at the tab origin: the split ratios are
   # relative to the caller rectangle, and verification offsets every planned
@@ -2859,7 +3050,7 @@ EOF
 )"
   assert_layout_calls "$expected"
   # The caller pane is never split or resized.
-  ! grep -q 'wG:p1' "$HERDR_TEST_STATE/splits"
+  refute_in 'the caller pane is never split or resized' 'wG:p1' "$HERDR_TEST_STATE/splits"
 
   # A larger team uses two tabs, labelled with the -2 suffix, larger first.
   reset_layout_state 300x60 0 0 300 60
@@ -2871,14 +3062,14 @@ EOF
   printf '%s' "$result" | assert_json_field tabs.0.cols 4
   printf '%s' "$result" | assert_json_field tabs.1.rows 2
   printf '%s' "$result" | assert_json_field tabs.1.cols 5
-  [ "$(grep -c '^tab create ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 2 ]
+  assert_number 2 "$(grep -c '^tab create ' "$HERDR_TEST_LAYOUT_CALLS")"
   grep -Fqx "tab create --label squad --workspace wG --cwd $TEST_TMP --no-focus" \
     "$HERDR_TEST_LAYOUT_CALLS"
   grep -Fqx "tab create --label squad-2 --workspace wG --cwd $TEST_TMP --no-focus" \
     "$HERDR_TEST_LAYOUT_CALLS"
   # 21 created panes: 10 splits in the first tab, 9 in the second.
-  [ "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 19 ]
-  [ "$(grep -c '^pane layout ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 3 ]
+  assert_number 19 "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")"
+  assert_number 3 "$(grep -c '^pane layout ' "$HERDR_TEST_LAYOUT_CALLS")"
 }
 
 pane_layout_apply_stops_on_mismatch() {
@@ -2890,7 +3081,7 @@ pane_layout_apply_stops_on_mismatch() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected a non-zero exit for a mismatching layout\n' >&2
+    printf 'expected a non-zero exit for a mismatching layout, got %s\n' "$status" >&2
     return 1
   }
   case "$error" in
@@ -2901,8 +3092,8 @@ pane_layout_apply_stops_on_mismatch() {
       ;;
   esac
   # It stops after building the tab once: no repair, resize, or retry.
-  [ "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 3 ]
-  [ "$(grep -c '^pane layout ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 2 ]
+  assert_number 3 "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")"
+  assert_number 2 "$(grep -c '^pane layout ' "$HERDR_TEST_LAYOUT_CALLS")"
 
   # A rejected split stops the run immediately and names the operation.
   reset_layout_state 247x47 0 0 247 47
@@ -2911,7 +3102,7 @@ pane_layout_apply_stops_on_mismatch() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected a non-zero exit for a rejected split\n' >&2
+    printf 'expected a non-zero exit for a rejected split, got %s\n' "$status" >&2
     return 1
   }
   case "$error" in
@@ -2921,7 +3112,7 @@ pane_layout_apply_stops_on_mismatch() {
       return 1
       ;;
   esac
-  [ "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")" -eq 1 ]
+  assert_number 1 "$(grep -c '^pane split ' "$HERDR_TEST_LAYOUT_CALLS")"
 }
 
 # The markdown link and anchor check is shared with CI and every other skill,
@@ -2963,7 +3154,7 @@ trust_config() { # <tag> [<document>] -> prints a fresh config directory
 }
 
 trust_approved() { # <config-directory> <target>
-  [ "$(jq -r --arg path "$2" '.projects[$path].hasTrustDialogAccepted' "$1/.claude.json")" = true ]
+  assert_equal 'true' "$(jq -r --arg path "$2" '.projects[$path].hasTrustDialogAccepted' "$1/.claude.json")"
 }
 
 run_trust() { # <command...>; sets trust_out and trust_rc
@@ -3042,24 +3233,24 @@ claude_trust_writer() {
   # values survive, and the file becomes private.
   config="$(trust_config merge "{\"hasCompletedOnboarding\":true,\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false,\"allowedTools\":[\"Read\"],\"mcpServers\":{}},\"/tmp/other-project\":{\"hasTrustDialogAccepted\":true,\"lastVersionBase\":\"2.1.330\"}}}")"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx "target: $target" <<< "$trust_out"
   grep -Fqx "trust-file: $config/.claude.json" <<< "$trust_out"
   grep -Fqx 'state: false' <<< "$trust_out"
   grep -Fqx "key: projects[\"$target\"].hasTrustDialogAccepted=true" <<< "$trust_out"
   grep -Fqx 'result: approved' <<< "$trust_out"
-  [ "$(stat -c '%a' "$config/.claude.json")" = 600 ]
+  assert_equal '600' "$(stat -c '%a' "$config/.claude.json")"
   trust_approved "$config" "$target"
-  [ "$(jq -r --arg path "$target" '.projects[$path].allowedTools[0]' "$config/.claude.json")" = Read ]
-  [ "$(jq -r '.projects["/tmp/other-project"].hasTrustDialogAccepted' "$config/.claude.json")" = true ]
-  [ "$(jq -r '.projects["/tmp/other-project"].lastVersionBase' "$config/.claude.json")" = 2.1.330 ]
-  [ "$(jq -r '.hasCompletedOnboarding' "$config/.claude.json")" = true ]
+  assert_equal 'Read' "$(jq -r --arg path "$target" '.projects[$path].allowedTools[0]' "$config/.claude.json")"
+  assert_equal 'true' "$(jq -r '.projects["/tmp/other-project"].hasTrustDialogAccepted' "$config/.claude.json")"
+  assert_equal '2.1.330' "$(jq -r '.projects["/tmp/other-project"].lastVersionBase' "$config/.claude.json")"
+  assert_equal 'true' "$(jq -r '.hasCompletedOnboarding' "$config/.claude.json")"
 
   # Idempotent: a second run reports the approved state and changes no byte.
   before="$TEST_TMP/trust-before.json"
   cp "$config/.claude.json" "$before"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx 'state: true' <<< "$trust_out"
   grep -Fqx 'result: already-approved' <<< "$trust_out"
   cmp -s "$config/.claude.json" "$before"
@@ -3068,25 +3259,25 @@ claude_trust_writer() {
   # created private.
   config="$(trust_config create)"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx 'state: missing-file' <<< "$trust_out"
   grep -Fqx 'result: approved' <<< "$trust_out"
-  [ "$(stat -c '%a' "$config/.claude.json")" = 600 ]
-  [ "$(jq -c . "$config/.claude.json")" = "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":true}}}" ]
+  assert_equal '600' "$(stat -c '%a' "$config/.claude.json")"
+  assert_equal "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":true}}}" "$(jq -c . "$config/.claude.json")"
   # A repeated run leaves that document alone too.
   cp "$config/.claude.json" "$before"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx 'result: already-approved' <<< "$trust_out"
   cmp -s "$config/.claude.json" "$before"
 
   # A missing project entry adds one entry and leaves the others false.
   config="$(trust_config missing-key '{"projects":{"/tmp/other-project":{"hasTrustDialogAccepted":false}}}')"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx 'state: missing-key' <<< "$trust_out"
   trust_approved "$config" "$target"
-  [ "$(jq -r '.projects["/tmp/other-project"].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r '.projects["/tmp/other-project"].hasTrustDialogAccepted' "$config/.claude.json")"
 
   # Without CLAUDE_CONFIG_DIR the state file is the one the launcher reads:
   # `<reported-config-directory>/../.claude.json`, never `<dir>/.claude.json`
@@ -3094,7 +3285,7 @@ claude_trust_writer() {
   config="$(trust_config default-home)"
   run_trust env -u CLAUDE_CONFIG_DIR HERDR_TEST_CLAUDE_HOME="$config" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fqx "trust-file: $config/.claude.json" <<< "$trust_out"
   trust_approved "$config" "$target"
   [ ! -e "$config/.claude/.claude.json" ]
@@ -3114,7 +3305,7 @@ claude_trust_writer() {
     grep -Fq 'result: refused' <<< "$trust_out"
     cmp -s "$config/.claude.json" "$before"
   fi
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'the trust file never holds a non-finite number' 'Infinity' "$config/.claude.json"
 
   # A non-standard constant is a syntax error for the CLI. A trusted record
   # next to it must not become an `already-approved` success, and the file must
@@ -3122,12 +3313,12 @@ claude_trust_writer() {
   config="$(trust_config infinity "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":true}},\"note\":Infinity}")"
   cp "$config/.claude.json" "$before"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=invalid-json' <<< "$trust_out"
   cmp -s "$config/.claude.json" "$before"
   config="$(trust_config infinity-string "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}},\"note\":\"Infinity\"}")"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   trust_approved "$config" "$target"
   grep -Fq '"note": "Infinity"' "$config/.claude.json"
 }
@@ -3141,28 +3332,28 @@ claude_trust_write_conditions() {
   expect_rc 2 "$TRUST_SCRIPT" one two
   config="$(trust_config conditions "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}}}")"
   run_trust "$TRUST_SCRIPT" "$(basename "$target")"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=not-absolute' <<< "$trust_out"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$TEST_TMP/trust-missing-path"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=missing-path' <<< "$trust_out"
   mkdir -p "$target/subdirectory"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target/subdirectory"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=not-worktree-root' <<< "$trust_out"
   rmdir "$target/subdirectory"
   mkdir -p "$TEST_TMP/trust-outside-git"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$TEST_TMP/trust-outside-git"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=not-worktree-root' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")"
 
   # A state file the writer cannot classify is never initialized.
   for config in "$(trust_config invalid-json 'not json')" "$(trust_config unexpected-shape '[]')"; do
     before="$TEST_TMP/trust-refused.json"
     cp "$config/.claude.json" "$before"
     run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-    [ "$trust_rc" -eq 1 ]
+    assert_status 1 "$trust_rc"
     grep -Fq 'result: refused' <<< "$trust_out"
     cmp -s "$config/.claude.json" "$before"
   done
@@ -3177,9 +3368,9 @@ claude_trust_write_conditions() {
   config="$(trust_config lock "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}}}")"
   mkdir "$config/.claude.json.approval.lock"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=lock-held' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")"
   rmdir "$config/.claude.json.approval.lock"
 
   # A claude process sharing the state file blocks the write, and the same
@@ -3190,14 +3381,14 @@ claude_trust_write_conditions() {
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
   sleep 0.3
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-running' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   : > "$HERDR_TEST_TRUST_PS_LINES"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fq 'result: approved' <<< "$trust_out"
 
   # A claude process with another state file is not a conflict.
@@ -3210,16 +3401,16 @@ claude_trust_write_conditions() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   : > "$HERDR_TEST_TRUST_PS_LINES"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fq 'result: approved' <<< "$trust_out"
 
   # When the scan cannot rule out a running claude, nothing is written.
   config="$(trust_config unconfirmed "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false}}}")"
   run_trust env HERDR_TEST_TRUST_PS_RC=1 CLAUDE_CONFIG_DIR="$config" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-unconfirmed' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")"
 
   # A default-config claude (no CLAUDE_CONFIG_DIR) is resolved from its own
   # HOME, not from the writer's environment. Both share $home/.claude.json here:
@@ -3235,13 +3426,13 @@ claude_trust_write_conditions() {
   printf '%s\t%s\t%s\n' "$pid" "$(id -u)" 'claude 60' >> "$HERDR_TEST_TRUST_PS_LINES"
   sleep 0.3
   run_trust env CLAUDE_CONFIG_DIR="$home" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-running' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$home/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$home/.claude.json")"
   # The same conflict is found when the writer itself uses the default config.
   run_trust env -u CLAUDE_CONFIG_DIR HERDR_TEST_CLAUDE_HOME="$home" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=claude-running' <<< "$trust_out"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -3263,16 +3454,16 @@ claude_trust_write_conditions() {
   relative_rc=0
   ( cd "$relative_b" && CLAUDE_CONFIG_DIR="$relative_a/config" "$TRUST_SCRIPT" "$target" \
       > "$TEST_TMP/trust-relative.out" 2>&1 ) || relative_rc=$?
-  [ "$relative_rc" -eq 1 ]
+  assert_status 1 "$relative_rc"
   grep -Fq 'reason=claude-running' "$TEST_TMP/trust-relative.out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$relative_a/config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$relative_a/config/.claude.json")"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   : > "$HERDR_TEST_TRUST_PS_LINES"
   relative_rc=0
   ( cd "$relative_b" && CLAUDE_CONFIG_DIR="$relative_a/config" "$TRUST_SCRIPT" "$target" \
       > "$TEST_TMP/trust-relative-ok.out" 2>&1 ) || relative_rc=$?
-  [ "$relative_rc" -eq 0 ]
+  assert_status 0 "$relative_rc"
   grep -Fq 'result: approved' "$TEST_TMP/trust-relative-ok.out"
 
   # Repository-locating variables cannot make a non-worktree look like one.
@@ -3280,13 +3471,13 @@ claude_trust_write_conditions() {
   outside="$TEST_TMP/trust-outside-git"
   run_trust env GIT_DIR="$TEST_TMP/trust-repo/.git" GIT_WORK_TREE="$target" \
     CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$outside"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=not-worktree-root' <<< "$trust_out"
-  [ "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")" = false ]
+  assert_equal 'false' "$(jq -r --arg path "$target" '.projects[$path].hasTrustDialogAccepted' "$config/.claude.json")"
   # The same variables cannot make a real worktree root fail either.
   run_trust env GIT_DIR="$outside/.git" CLAUDE_CONFIG_DIR="$config" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fq 'result: approved' <<< "$trust_out"
 
   # The snapshot that would replace the state file is classified with the same
@@ -3305,9 +3496,9 @@ exec "$real_python" "\$@"
 SCRIPT
   chmod +x "$wrapper/python3"
   run_trust env PATH="$wrapper:$PATH" CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 1 ]
+  assert_status 1 "$trust_rc"
   grep -Fq 'reason=state-changed' <<< "$trust_out"
-  [ "$(cat "$config/.claude.json")" = '{"projects":null}' ]
+  assert_equal '{"projects":null}' "$(cat "$config/.claude.json")"
 }
 
 claude_trust_launcher_integration() {
@@ -3323,11 +3514,11 @@ claude_trust_launcher_integration() {
     --harness claude --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq "claude-trust: $target が未承認です（state: missing-file）。" <<< "$err"
   [ ! -e "$config/.claude.json" ]
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   reset_logs
   err="$(CLAUDE_CONFIG_DIR="$config" HERDR_TEST_PANE_CWD="$target" HERDR_TEST_STATUSLINE=match \
     "$LAUNCHER" wB:p2 review --harness claude --model claude-haiku-5-5 --effort high \
@@ -3339,20 +3530,20 @@ claude_trust_launcher_integration() {
   # keeps them and the launcher reads the updated file as approved.
   config="$(trust_config launcher-existing "{\"projects\":{\"$target\":{\"hasTrustDialogAccepted\":false,\"lastVersionBase\":\"2.1.330\"}}}")"
   run_trust env CLAUDE_CONFIG_DIR="$config" "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   reset_logs
   err="$(CLAUDE_CONFIG_DIR="$config" HERDR_TEST_PANE_CWD="$target" HERDR_TEST_STATUSLINE=match \
     "$LAUNCHER" wB:p2 review --harness claude --model claude-haiku-5-5 --effort high \
     --permission-mode auto 2>&1 >/dev/null)"
   grep -q '^effective: ' <<< "$err"
-  [ "$(jq -r --arg path "$target" '.projects[$path].lastVersionBase' "$config/.claude.json")" = 2.1.330 ]
+  assert_equal '2.1.330' "$(jq -r --arg path "$target" '.projects[$path].lastVersionBase' "$config/.claude.json")"
 
   # The default location is shared too: the writer records
   # `<reported-config-directory>/../.claude.json` and the launcher reads it.
   config="$(trust_config launcher-home)"
   run_trust env -u CLAUDE_CONFIG_DIR HERDR_TEST_CLAUDE_HOME="$config" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   reset_logs
   err="$(env -u CLAUDE_CONFIG_DIR HERDR_TEST_CLAUDE_HOME="$config" HERDR_TEST_PANE_CWD="$target" \
     HERDR_TEST_STATUSLINE=match "$LAUNCHER" wB:p2 review --harness claude \
@@ -3375,17 +3566,17 @@ claude_trust_quoted_command() {
       --harness claude --model claude-haiku-5-5 --effort high --permission-mode auto 2>&1 >/dev/null)"
     rc=$?
     set -e
-    [ "$rc" -eq 1 ]
+    assert_status 1 "$rc"
     grep -Fq "claude-trust: $worktree が未承認です" <<< "$err"
     # The printed command is meant to be pasted: the path must arrive as one
     # argument even with spaces or a quote in it.
     command_line="$(sed -n 's/.*人間が `\(.*\)` を実行して.*/\1/p' <<< "$err")"
     [ -n "$command_line" ]
     case "$command_line" in
-      *'<worktree'*) return 1 ;;
+      *'<worktree'*) fail "the printed command still contains a placeholder: [$command_line]" ;;
     esac
     run_trust env CLAUDE_CONFIG_DIR="$config" bash -c "$command_line"
-    [ "$trust_rc" -eq 0 ]
+    assert_status 0 "$trust_rc"
     grep -Fq 'result: approved' <<< "$trust_out"
     grep -Fqx "target: $worktree" <<< "$trust_out"
     trust_approved "$config" "$worktree"
@@ -3424,10 +3615,10 @@ SCRIPT
     --permission-mode auto 2>&1 >/dev/null)"
   rc=$?
   set -e
-  [ "$rc" -eq 1 ]
+  assert_status 1 "$rc"
   grep -Fq "claude-trust: $target が未承認です（state: false）。" <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'a refused write never leaves a non-finite number' 'Infinity' "$config/.claude.json"
 
   # The writer decides on the snapshot it read under the lock: the swap never
   # becomes an `already-approved` success.
@@ -3435,11 +3626,11 @@ SCRIPT
   run_trust env PATH="$swap_dir:$PATH" CLAUDE_CONFIG_DIR="$config" \
     HERDR_TEST_SWAP_FILE="$config/.claude.json" HERDR_TEST_SWAP_TARGET="$target" \
     "$TRUST_SCRIPT" "$target"
-  [ "$trust_rc" -eq 0 ]
+  assert_status 0 "$trust_rc"
   grep -Fq 'result: approved' <<< "$trust_out"
-  ! grep -Fq 'already-approved' <<< "$trust_out"
+  refute_stdin 'the first approval is not reported as already approved' 'already-approved' <<< "$trust_out"
   trust_approved "$config" "$target"
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'the approval keeps valid JSON' 'Infinity' "$config/.claude.json"
 }
 
 claude_trust_document_contract() {
@@ -3468,7 +3659,7 @@ claude_trust_document_contract() {
   # The workflows point at the authority and never copy the stop line.
   for workflow in herdr-issue-review herdr-pr-review-workflow herdr-issue-pr-workflow; do
     grep -Fq '../herdr/SKILL.md#claude-trust-approval' "$HERDR_DIR/../$workflow/SKILL.md"
-    ! grep -Fq 'claude-trust: <path>' "$HERDR_DIR/../$workflow/SKILL.md"
+    refute 'the workflow never copies the stop line' grep -Fq 'claude-trust: <path>' "$HERDR_DIR/../$workflow/SKILL.md"
   done
 
   # The launcher's stop line names the writer and the shared procedure.
@@ -3510,7 +3701,7 @@ expect_markdown_failure() {
   status=$?
   set -e
   [ "$status" -ne 0 ] || {
-    printf 'expected the markdown link check to fail for %s\n' "$root" >&2
+    printf 'expected the markdown link check to fail for %s, got %s\n' "$root" "$status" >&2
     return 1
   }
   case "$output" in
@@ -3583,13 +3774,88 @@ EOF
 }
 
 
-run_test() {
-  local test_name="$1"
-  "$test_name"
-  pass "$test_name"
+assertions_are_enforced() {
+  local fixture="$TEST_TMP/refute-fixture.txt"
+  local bad_fixture="$TEST_TMP/refute-bad-fixture.txt"
+  local err status
+  printf 'launch: ok\n' > "$fixture"
+  printf 'Infinity\n' > "$bad_fixture"
+
+  # Each helper passes when the forbidden value is absent.
+  refute_stdin 'an absent line passes' '^effective: ' <<< 'launch: ok'
+  refute_in 'an absent literal passes' 'Infinity' "$fixture"
+  refute 'a failing command passes' false
+
+  # Each helper stops the test when it is present.
+  expect_refused 'a present stderr line' \
+    refute_stdin 'a present line' '^effective: ' <<< 'effective: x'
+  expect_refused 'a present file line' \
+    refute_in 'a present literal' 'Infinity' "$bad_fixture"
+  expect_refused 'an unreadable file' \
+    refute_in 'an unreadable file' 'Infinity' "$TEST_TMP/no-such-file.txt"
+  expect_refused 'a succeeding command' \
+    refute 'a succeeding command' true
+  expect_refused 'a direct failure' fail 'a deliberate failure'
+  printf 'agent close wB:p2\n' >> "$HERDR_TEST_CALLS"
+  expect_refused 'a recorded call' refute_call 'agent close'
+  : > "$HERDR_TEST_CALLS"
+
+  # A status assertion names the value it compared.
+  set +e
+  err="$(assert_status 1 0 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected exit 1, got 0' <<< "$err"
+
+  set +e
+  err="$(assert_number 2 1 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected 2, got 1' <<< "$err"
+
+  set +e
+  err="$(assert_equal 'a' 'b' 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected [a], got [b]' <<< "$err"
+
+  # A comparison whose actual value could not be measured is not a pass.
+  set +e
+  err="$(assert_number 1 '' 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected 1, got a non-numeric value []' <<< "$err"
+
+  set +e
+  err="$(assert_contains 'abc' 'z' 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'expected to find [z], got [abc]' <<< "$err"
+
+  # A firing refutation names the test, its own call site, and the pattern, so
+  # a failing run does not depend on the last PASS line to locate the assertion.
+  set +e
+  err="$(refute_in 'a present literal' 'Infinity' "$bad_fixture" 2>&1)"
+  status=$?
+  set -e
+  assert_status 1 "$status"
+  grep -Fq 'FAIL: assertions_are_enforced: ' <<< "$err"
+  grep -Fq 'run.sh:' <<< "$err"
+  grep -Fq "$bad_fixture matched Infinity" <<< "$err"
 }
 
-expected_count=55
+run_test() {
+  current_test="$1"
+  "$1"
+  pass "$1"
+}
+
+expected_count=56
 
 run_test parent_success
 run_test parent_collect_prompt
@@ -3646,6 +3912,7 @@ run_test markdown_same_file_anchor_is_checked
 run_test markdown_file_anchor_is_checked
 run_test markdown_other_skill_heading_rename_is_rejected
 run_test markdown_code_examples_are_ignored
+run_test assertions_are_enforced
 
 [ "$pass_count" -eq "$expected_count" ] || {
   printf 'FAIL: expected %s tests, got %s\n' "$expected_count" "$pass_count" >&2
