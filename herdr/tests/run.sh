@@ -642,6 +642,32 @@ assert_number() { # <expected> <actual> [description]; the numbers must match
   fi
 }
 
+assert_at_least() { # <minimum> <actual> [description]; the number must reach the minimum
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected at least $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -lt "$1" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "${3:+$3: }expected at least $1, got $2"
+  fi
+}
+
+assert_at_most() { # <maximum> <actual> [description]; the number must stay within the maximum
+  case "$2" in
+    ''|*[!0-9]*)
+      report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
+        "${3:+$3: }expected at most $1, got a non-numeric value [$2]"
+      return
+      ;;
+  esac
+  if [ "$2" -gt "$1" ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "${3:+$3: }expected at most $1, got $2"
+  fi
+}
+
 assert_equal() { # <expected> <actual> [description]; the strings must match
   if [ "$1" != "$2" ]; then
     report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" \
@@ -891,7 +917,10 @@ parent_collect_prompt() {
     *) fail "the delegation prompt does not start with the task: [$message]" ;;
   esac
   assert_contains "$message" "The result ID for this request is $result_id."
-  assert_contains "$message" $'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>'
+  case "$message" in
+    *$'\nresult_id: <result-id>\nstatus: <completed|blocked>\nbody:\n<result>\nresult_end: <result-id>') ;;
+    *) fail "the delegation does not end with the result template: [$message]" ;;
+  esac
   refute_contains "$message" "result_id: $result_id" 'the delegation never leaks the result ID'
   refute_contains "$message" "result_end: $result_id" 'the delegation never leaks the result ID'
   refute_contains "$message" 'child-return-result.sh' 'collection mode needs no return command'
@@ -1283,7 +1312,7 @@ collect_widens_the_read_window() {
   assert_equal 'status: completed' "$(printf '%s\n' "$collect_out" | sed -n 2p)"
   assert_contains "$collect_out" 'line 450'
   reads="$(wc -l < "$HERDR_TEST_AGENT_READS")"
-  if [ "$reads" -lt 3 ]; then fail "expected at least 3 agent reads, got $reads"; fi
+  assert_at_least 3 "$reads" 'agent reads'
   # Widening stops when a wider window shows nothing new.
   reset_logs
   collect_settled_gets
@@ -1326,7 +1355,7 @@ collect_waits_for_completion() {
     return 1
   fi
   wait_timeout="$(awk '{ print $5 }' "$HERDR_TEST_WAITS" | sort -n | tail -n 1)"
-  if [ "$wait_timeout" -gt 60000 ]; then fail "expected a wait of at most 60000, got $wait_timeout"; fi
+  assert_at_most 60000 "$wait_timeout" 'wait timeout'
   collect_calls_are_read_only
 
   # A turn that already finished needs no wait.
@@ -1351,8 +1380,8 @@ collect_waits_for_completion() {
   collect_expect 4 'collect-pending: timeout'
   [ ! -s "$HERDR_TEST_WAITS" ]
   agent_gets="$(grep -c '^agent get ' "$HERDR_TEST_CALLS" || true)"
-  if [ "$agent_gets" -lt 2 ]; then fail "expected at least 2 agent gets, got $agent_gets"; fi
-  if [ "$agent_gets" -gt 5 ]; then fail "expected at most 5 agent gets, got $agent_gets"; fi
+  assert_at_least 2 "$agent_gets" 'agent gets'
+  assert_at_most 5 "$agent_gets" 'agent gets'
   # A turn that finishes as the wait expires is still collected: the state is
   # read once more before a timeout is reported.
   reset_logs
