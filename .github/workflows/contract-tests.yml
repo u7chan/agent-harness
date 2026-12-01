@@ -13,7 +13,9 @@ name: contract-tests
 # real gh CLI (the suite supplies a fixture gh.sh and a fake gh CLI where
 # needed), no real browser (the playwright suite
 # supplies a fake playwright-cli shim), no real Herdr (the wrapper suite
-# supplies a fake herdr CLI), no installed pi or claude CLI (the model-spec
+# supplies a fake herdr CLI; herdr/tests/smoke.sh, which needs a real one, and
+# `herdr/tests/run.sh --realtime`, which depends on the wall clock, are never run
+# here), no installed pi or claude CLI (the model-spec
 # suite loads the pure classification module only, the team-record suite
 # replaces the model-spec resolver with a stub through --resolver, and the
 # launcher suite supplies a fake claude for its auth preflight), and no harness
