@@ -49,9 +49,9 @@ at the top. Agents skip the marked section; it is not evidence.
 
 ## Prerequisites
 
-Linux remains the full CI baseline: the measurements in [_docs/skill-distribution.md](_docs/skill-distribution.md) were taken on Linux, and the existing [contract-tests](.github/workflows/contract-tests.yml) job runs on `ubuntu-latest`. Linux and WSL keep their existing Bash/GNU-tool invocation and PATH; there is no automatic macOS setup applied to other platforms. WSL has not been separately real-machine tested for this change, and native Windows shells (PowerShell/cmd) are outside the support scope.
+Linux remains the full CI baseline: the measurements in [_docs/skill-distribution.md](_docs/skill-distribution.md) were taken on Linux, and the [contract-tests](.github/workflows/contract-tests.yml) job runs on `ubuntu-latest` and is the only job CI defines. Linux and WSL keep their existing Bash/GNU-tool invocation and PATH; there is no automatic macOS setup applied to other platforms. WSL has not been separately real-machine tested for this change, and native Windows shells (PowerShell/cmd) are outside the support scope.
 
-The gh shared attachment path additionally accommodates macOS system Bash 3.2 when the required GNU tools are supplied to the harness process. Its [runtime compatibility notes](gh/references/runtime-compatibility.md) distinguish macOS mock CI, real upload evidence, and remaining verification limits. This is not blanket macOS support for every harness or for a BSD-only toolchain.
+The gh shared attachment path additionally accommodates macOS system Bash 3.2 when the required GNU tools are supplied to the harness process. Its [runtime compatibility notes](gh/references/runtime-compatibility.md) distinguish macOS mock verification (run by hand; no macOS CI job), real upload evidence, and remaining verification limits. This is not blanket macOS support for every harness or for a BSD-only toolchain.
 
 Commands used by the harnesses and by this repository's documented procedures:
 
