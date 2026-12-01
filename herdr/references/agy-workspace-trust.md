@@ -8,7 +8,7 @@ Antigravity CLI（`agy`）のワークスペース信頼（`trustedWorkspaces`�
 
 Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) は CLI 側にセッション限定オプションがないため永続ファイルへ記録するが、`agy` ではユーザー設定ファイルへ一切書き込まない方針をとる。これにより、並列起動時の設定破損リスク、削除済みワークツリーパスの蓄積、ハーネス設定ファイルを改変しないリポジトリ方針との衝突を避けられる。
 
-非ゴール:
+非ゴールは次のとおり。
 
 - `~/.gemini/antigravity-cli/settings.json` への直接書き込みによる動的追記。
 - `--dangerously-skip-permissions` によるツール実行承認の迂回。
@@ -42,34 +42,34 @@ Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) 
 
 共有の判定・正規化・JSON 組み立て・引数検査は `herdr/scripts/lib/agy-trust.sh` を正本とする。スクリプトは次の順に検証してから `herdr agent start --kind agy` を実行する。
 
-1. **引数・パススルー検査**:
+1. 引数・パススルー検査
    - `<pane-id>`、`<agent-name>`、`--timeout`（1〜300000 ms、既定 60000）を検証する。
    - `--trust-under` に指定された全ルートを先に `realpath -e` で正規化し、存在しないディレクトリ、末尾 LF を含む制御文字付きパス、`/` を拒否する。
    - `--` 以降の `<agy-args>` に改行（CR/LF）が含まれる場合は起動前に拒否する（`herdr agent start` は複数行引数を拒否する）。
    - `<agy-args>` は `agy` の Go `flag` 引数消費規則（値付きフラグと真偽フラグの区別、単一ハイフン形式）に沿って走査する。値付きフラグの直後の `--` は値として消費し、後続フラグの検査をスキップしない。対話起動用ランチャーのため、サブコマンド（`acp` 等、フラグや `--` の後ろに現れる場合を含む）・位置引数・未知フラグ・値不足は `unparseable-args` として起動前に拒否する。
    - `--dangerously-skip-permissions`（単一ハイフン `-dangerously-skip-permissions` や `=*` 形式を含む）は常に拒否する。
    - 値の欠落・空の `--settings` や複数回の `--settings`（`-settings` 形式を含む）は拒否する。
-2. **Caller pinning と委譲スコープ**:
+2. Caller pinning と委譲スコープ
    - `HERDR_ENV=1`、`$HERDR_WORKSPACE_ID`、`$HERDR_PANE_ID` の整合を確認する。
    - 自分自身のペインへの起動は `scope-reject: self-pane`（終了コード 3）で拒否する。
    - 別ワークスペースへの起動は `herdr/scripts/lib/scope.sh` で辺を分類し、許可されない辺は終了コード 3・`scope-reject: <reason>` で停止する（[Technical delegation boundary](technical-delegation-boundary.md)）。
-3. **ペイン作業ディレクトリの正規化**:
+3. ペイン作業ディレクトリの正規化
    - `herdr pane get <pane-id>` から `foreground_cwd`（無ければ `cwd`）を末尾 LF を失わない形で抽出し、`realpath -e` でシンボリックリンク解決と存在確認を行う。シンボリックリンク先を含め、末尾 LF や制御文字を持つパスは拒否する。
-4. **読み取り専用の `settings.json` 判定と信頼境界チェック**:
+4. 読み取り専用の `settings.json` 判定と信頼境界チェック
    - `${ANTIGRAVITY_SETTINGS_FILE:-~/.gemini/antigravity-cli/settings.json}` について、正規ファイルでない対象（ディレクトリ、FIFO、ソケット、デバイス）をブロッキング読み取りの前に `unreadable` として除外し、正規ファイルのみを 1 回の読み取り（`O_NONBLOCK` + `fstat` 確認）で厳密 JSON（Node `JSON.parse`）として分類する。状態語彙は `missing-file`、`unreadable`、`invalid-json`、`unexpected-shape`、`untrusted`、`trusted`。
    - `settings.json` は一切書き換えない。欠落・読取不可・不正 JSON・想定外形状はすべて未信頼として扱い、初期化や修復はしない。
    - `--trust-parent-worktree` は、`GIT_*` 環境変数を隔離したうえで親リポジトリの `git worktree list --porcelain -z` と親チェックアウト自身の Git 状態（`--is-bare-repository=false`、`--is-inside-work-tree=true`、共通 Git ディレクトリ一致）を検証し、非 bare の親に登録された有効なリンク済みワークツリーの正規化パスと完全一致する場合だけ許可する。
    - `trusted` でなく、いずれの信頼境界オプションも満たさない場合は、理由（`unapproved`、`outside-allowed-root`、`not-trusted-parent-worktree`、`outside-policy`）と案内を stderr に出して終了コード 1 で停止する。
-5. **既存 `--settings` との衝突回避と JSON 組み立て**:
+5. 既存 `--settings` との衝突回避と JSON 組み立て
    - セッション信頼の付与が必要なときに呼び出し側も `--settings`（または `-settings` / `=*`）を指定していた場合は、上書きや重複指定を行わず `settings-conflict` で起動前に停止する（復旧は `--settings` を外して再実行するか、対象ディレクトリで `agy` を手動起動して信頼承認してから再実行する）。
    - 既に `already-trusted` の場合は `--settings` を付与しないため、呼び出し側の `--settings` をそのまま渡す。
    - 付与する JSON は Node の `JSON.stringify` で単一行 `{"trustedWorkspaces":["<realpath>"]}` として組み立てる（空白・引用符・バックスラッシュを含むパスでも安全）。
-6. **起動と有界待機**:
+6. 起動と有界待機
    - 起動直前に stderr へ監査行を出す: `agy-launch: pane=<pane-id> agent=<agent-name> trust=<mode> settings_injected=<yes|no> cwd=<realpath>`。
    - `herdr agent start <agent-name> --kind agy --pane <pane-id> --timeout <ms> [-- ...]` を実行し、`herdr agent wait <pane-id> --until idle --until done --until blocked --timeout <ms>` で待機する。
    - `blocked` を検知した場合は停止し、ペインをそのまま残して人間の確認へ返す。ペインのリネームやプロンプト送信は呼び出し側の責務とする。
 
-終了コード:
+終了コードは次のとおり。
 
 | コード | 意味 |
 | --- | --- |
@@ -82,7 +82,7 @@ Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) 
 
 シェルから直接 `agy` を起動する場合も、許可した親ディレクトリ配下かつ `--settings` 未指定時だけセッション限定で `trustedWorkspaces` を付与するラッパー関数を `~/.bashrc` または `~/.zshrc` に置くと、`settings.json` を書き換えずに信頼確認ダイアログを省ける。
 
-次の要件を守ること:
+次の要件を守ること。
 
 - 許可する親ディレクトリを明示的な配列に限定し、`/` や全ディレクトリを対象にしない。
 - シンボリックリンク解決（`realpath -e`）は末尾 LF を失わないよう終端センチネル付きで取得し、制御文字を含む実パスを除外したうえでパスセグメント境界で判定する。
@@ -90,7 +90,7 @@ Claude の [`herdr/scripts/claude-trust.sh`](../SKILL.md#claude-trust-approval) 
 - JSON は `jq` で組み立て、文字列連結しない。`jq` が使えない・正規化に失敗した場合は付与せず素通しする。
 - `--dangerously-skip-permissions` は付与しない。
 
-Bash / Zsh 両対応の例（`<allowed-workspace-root>` と `<allowed-worktrees-root>` は自身の環境の絶対パスに置き換える）:
+Bash / Zsh 両対応の例を次に示す（`<allowed-workspace-root>` と `<allowed-worktrees-root>` は自身の環境の絶対パスに置き換える）。
 
 ```bash
 agy() {

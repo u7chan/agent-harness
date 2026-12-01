@@ -6,9 +6,9 @@ Herdr の worktree ワークスペース内でチームを実行する手順。�
 
 ## When to use it
 
-ユーザーが、タスクごとに 1 つの Herdr worktree ワークスペース、専用ブランチ、専用ロールを持つタスク・パー・worktree のトポロジを求めた場合に使う。
+ユーザーがタスクごとに 1 つの Herdr worktree ワークスペース、専用ブランチ、専用ロールを持つタスク・パー・worktree のトポロジを求めた場合に使う。
 
-通常の独立ブランチ作業では、このトポロジを提案しない。共有作業は現在のワークスペースと worktree に留める（[`herdr/SKILL.md`](../SKILL.md)）。
+通常の独立ブランチ作業ではこのトポロジを提案しない。共有作業は現在のワークスペースと worktree に留める（[`herdr/SKILL.md`](../SKILL.md)）。
 
 ## Topology creation
 
@@ -34,8 +34,8 @@ result.root_pane.pane_id             root pane, at an interactive shell
 
 親ワークスペースから worktree ワークスペースへの辺が許可されている場合、親はチームを起動してプロンプトを送れる。
 
-- `worktree-team` — 親ワークスペースと worktree ワークスペースが同じ `worktree.repo_root` を報告し、片方だけがリンク済み worktree である。`herdr worktree create` は新しいワークスペースを固定先のチェックアウトにリンクするため、これが通常のケースである。worktree への委譲と親への返却の両方をカバーする。
-- `granted` — 形状ルールが導出しないペアについて、人間が先に辺を記録する。`--target-repo` はそのリポジトリの全ワークスペースをカバーするため、worktree ごとに繰り返す必要はない。
+- `worktree-team`: 親ワークスペースと worktree ワークスペースが同じ `worktree.repo_root` を報告し、片方だけがリンク済み worktree である。`herdr worktree create` は新しいワークスペースを固定先のチェックアウトにリンクするため、これが通常のケースである。worktree への委譲と親への返却の両方をカバーする。
+- `granted`: 形状ルールが導出しないペアについて、人間が先に辺を記録する。`--target-repo` はそのリポジトリの全ワークスペースをカバーするため、worktree ごとに繰り返す必要はない。
 
 ```bash
 herdr/scripts/scope-grant.sh grant --source <parent-workspace> --target-repo <repo-root> --by <name> --task <issue-or-pr> [--ttl <seconds>]
@@ -45,12 +45,12 @@ herdr/scripts/scope-grant.sh grant --source <parent-workspace> --target-repo <re
 
 ### Orchestrator-first
 
-この構成では、worktree を作成した起動元（starter）が、そのルートペインに orchestrator をちょうど 1 人起動する。その後 orchestrator がチームを作成・駆動し、starter とワークフローの親はチームのペインを作成しない。
+この構成では、worktree を作成した起動元（starter）がそのルートペインに orchestrator をちょうど 1 人起動する。その後 orchestrator がチームを作成・駆動し、starter とワークフローの親はチームのペインを作成しない。
 
 starter には 2 つの経路がある。
 
 - **経路 1**: `herdr-issue-pr-workflow` の親がキックオフゲートを通し、承認済みチームを起動する。orchestrator 自身の仕様はチームの承認対象ではなく、この経路でもプロファイルから解決する。
-- **経路 2**: 別のペイン（Pi または Claude）がこのスキルだけを読んで起動する。このペインはキックオフゲートを通っていないため、承認済みチームも orchestrator の仕様も持たない。それでもハーネス別の仕様をその場で選ばず、プロファイルから解決する。この経路の orchestrator は、`launch:` 行の確認後に [Preflight](../../herdr-issue-pr-workflow/SKILL.md#preflight) と [Kickoff gate](../../herdr-issue-pr-workflow/SKILL.md#kickoff-gate) を通してチームを確定してから `Start the team` へ進む（[キックオフ用テンプレート](../../herdr-issue-pr-workflow/references/kickoff-task-template.md)）。
+- **経路 2**: 別のペイン（Pi または Claude）がこのスキルだけを読んで起動する。このペインはキックオフゲートを通っていないため、承認済みチームも orchestrator の仕様も持たない。それでもハーネス別の仕様をその場で選ばず、プロファイルから解決する。この経路の orchestrator は `launch:` 行の確認後に [Preflight](../../herdr-issue-pr-workflow/SKILL.md#preflight) と [Kickoff gate](../../herdr-issue-pr-workflow/SKILL.md#kickoff-gate) を通してチームを確定してから `Start the team` へ進む（[キックオフ用テンプレート](../../herdr-issue-pr-workflow/references/kickoff-task-template.md)）。
 
 プロファイル解決の正本は [Development Profiles](../../_docs/pi-development.md)、起動・`launch:` 行・報告の正本はこの節とする。同じ手順をキックオフテンプレートへ複製しない。
 
@@ -103,7 +103,7 @@ starter には 2 つの経路がある。
 
    明示モードはプロファイルを読まない。`--harness` の既定は `pi` で、Pi は `--provider`/`--model`/`--thinking`、Claude は `--model`/`--effort`/`--permission-mode` の完全な 3 値だけを受け付ける。ハーネスをまたぐ値や一部だけの 3 値は usage error である。「プロファイルに orchestrator が無い場合だけ」は規約であり、スクリプトで強制しない。starter は `launch: ... spec_source=explicit origin=explicit` を応答に含めて監査する。明示 3 値と `--role`、3 値の一部だけ、`--role` なしの `--profile` や `--resolver`、モード未指定はすべて usage error（終了コード 2）であり、何も起動しない。
 
-   この起動が、starter による worktree ワークスペースへの唯一の `worktree-team-start.sh` 呼び出しである。経路 2 ではワークフローの親が同じ worktree へ別の orchestrator を追加しない。スクリプトのスコープ、起動、返却のルールはそのまま適用される。
+   この起動が starter による worktree ワークスペースへの唯一の `worktree-team-start.sh` 呼び出しである。経路 2 ではワークフローの親が同じ worktree へ別の orchestrator を追加しない。スクリプトのスコープ、起動、返却のルールはそのまま適用される。
 5. starter は orchestrator の起動 spec を確認する。Pi / Claude とも、`worktree-team-start.sh` が転記したランチャーの `effective:` 行の `requested=` を `launch:` の `spec` と照合する。Pi と Claude は `$PI_*` を printf しない。`spec` は `pi:` / `claude:` 接頭辞を含み、`harness` がその接頭辞と一致する。`spec_source=profile` のときだけ `model` を保存済みの canonical 完全 ID と照合し、明示 alias の起動では canonical な `model` を今回の実効値として報告する。starter は補助として `herdr agent read <pane-id> --source visible` の footer を見てよいが、footer だけで一致とみなさない。一致しない、または取得できない場合は停止して報告する（[キックオフ用テンプレート](../../herdr-issue-pr-workflow/references/kickoff-task-template.md)）。
 6. orchestrator は worktree ワークスペース内のチームを所有する。ペインの作成（`herdr/scripts/pane-layout.sh apply`）、エージェントの起動（共有ランチャー `herdr/scripts/start-agent.sh`）、タスクの委譲（`herdr/scripts/parent-delegate-async.sh`）を行う。チームロールの起動に `herdr agent start` を直接組み立てない。親は `impl`、`review`、`ui-tester` などのロールペインを事前に作ったり、それらのエージェントを起動したりしてはならない。チームごとに書き込み主体は 1 つである。
 
@@ -121,7 +121,7 @@ base commit: <commit ID of that base ref>
 ```
 
 - `workspace` と `pane` は Herdr の JSON 応答だけから取得する。`herdr worktree create` の応答（`result.workspace.workspace_id`、`result.root_pane.pane_id`）、または再オープン後の `herdr worktree open` の応答を使う。表示順、ラベル、フォーカス、後からの一覧から推測しない（[`herdr/SKILL.md`](../SKILL.md#caller-pinning)）。
-- `checkout` と `branch` は、`herdr worktree list --cwd "$PWD"` のうち `open_workspace_id` がリンク済みワークスペースであるエントリから取得する。パスを自分で組み立てない。
+- `checkout` と `branch` は `herdr worktree list --cwd "$PWD"` のうち `open_workspace_id` がリンク済みワークスペースであるエントリから取得する。パスを自分で組み立てない。
 - `base ref` と `base commit` は送信元チェックアウトで Git から読む。Herdr の状態からは読まない。`base commit` は `base ref` が解決するコミットである。
 
 orchestrator はこのブロックを動作コンテキストとして使う。自身のワークスペースとペイン、チームが作業するチェックアウト、タスクの起点となるブランチと base である。該当する値は各チームタスクにも渡す。
@@ -170,7 +170,7 @@ herdr/scripts/parent-delegate-async.sh <pane-id> "$(cat <task-file>)"
 
 `start-agent.sh` は引数検証と preflight、`herdr agent start --kind <harness>`、起動後の有界待機、`probe:` 行（Claude のみ）、`effective:` 行を所有する。`launch:` / `effective:` の形式と不変条件は [Launch and effective lines](../../_docs/pi-development.md#launch-and-effective-lines) を正本とする。rename とタスク委譲はランチャーの責務ではない。
 
-`worktree-team-start.sh` は何よりも先に辺を分類し、共有ランチャーで起動し、エージェントが対話可能になるまでの有界待機、`herdr pane rename <pane-id> <role>`、最後に `parent-delegate-async.sh` 経由のタスク本文（直接の親への返却指示を追加する）を行う。起動、準備完了待機、rename のいずれかが失敗すると、プロンプトの前にコマンドが停止する。scope 拒否は終了コード 3 で終わる。プロンプトの失敗は通信失敗である。エージェントはペイン内で起動・rename されたままなので、隣に 2 人目を起動せず、そのペインを調べる（`herdr agent get`、`herdr agent read`）。エージェントのフラグは、個別の引数として渡す 1 行のトークンである。`herdr agent start` は複数行の AGENT_ARG を、何かが起動する前に拒否する。
+`worktree-team-start.sh` は何よりも先に辺を分類し、共有ランチャーで起動し、エージェントが対話可能になるまでの有界待機と `herdr pane rename <pane-id> <role>` を行い、最後に `parent-delegate-async.sh` 経由でタスク本文（直接の親への返却指示を追加する）を送る。起動、準備完了待機、rename のいずれかが失敗すると、プロンプトの前にコマンドが停止する。scope 拒否は終了コード 3 で終わる。プロンプトの失敗は通信失敗である。エージェントはペイン内で起動・rename されたままなので、隣に 2 人目を起動せず、そのペインを調べる（`herdr agent get`、`herdr agent read`）。エージェントのフラグは個別の引数として渡す 1 行のトークンである。`herdr agent start` は複数行の AGENT_ARG を、何かが起動する前に拒否する。
 
 ```text
 {"error":{"code":"invalid_agent_argument","message":"agent arguments cannot be encoded safely for the target shell"},"id":"cli:agent:start"}
@@ -222,7 +222,7 @@ herdr workspace close <source-workspace-id>
 
 ## Prohibitions
 
-- 拒否された辺を、生のクロスワークスペース `herdr agent prompt` や `herdr agent start` で迂回しない。それはまさに境界文書が拒否したモデル準拠依存である。非準拠のモデルは、準拠モデルが停止する場面で成功してしまう。意図した越境は `herdr/scripts/scope-grant.sh` で grant として記録するか、ユーザーが実行する（[Fallback: user-started teams](#fallback-user-started-teams)）。生のプロンプトでは行わない。
+- 拒否された辺を生のクロスワークスペース `herdr agent prompt` や `herdr agent start` で迂回しない。それはまさに境界文書が拒否したモデル準拠依存である。非準拠のモデルは、準拠モデルが停止する場面で成功してしまう。意図した越境は `herdr/scripts/scope-grant.sh` で grant として記録するか、ユーザーが実行する（[Fallback: user-started teams](#fallback-user-started-teams)）。生のプロンプトでは行わない。
 - ユーザーが起動したフォールバックチームの作業を、そのワークスペースを直接対象にしてラッパー経路へ戻さない。親からフォールバックチームへプロンプトを送らない。
 - チームが作業している間にワークスペースを閉じたり削除したりしない。
 - 読み取り専用の探索は引き続き許可する。`herdr workspace list`、`herdr worktree list --cwd "$PWD"`、`herdr pane list --workspace <linked-workspace-id>`。

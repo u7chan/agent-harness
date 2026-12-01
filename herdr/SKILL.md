@@ -14,7 +14,7 @@ test "${HERDR_ENV:-}" = 1 || exit 1
 command -v herdr >/dev/null || exit 1
 ```
 
-ペイン ID とワークスペース ID は Herdr の JSON 応答から解決し、推測しない。worktree ワークスペースの作成・削除は、ユーザーが明示的に依頼した場合だけ `herdr worktree create` と `herdr worktree remove` で行う。呼び出し元のチェックアウトを `--cwd "$PWD"`（または `--workspace "$HERDR_WORKSPACE_ID"`）で固定すること。固定しない呼び出しは、呼び出し元の cwd ではなくクライアントでフォーカス中のワークスペースに従う。
+ペイン ID とワークスペース ID は Herdr の JSON 応答から解決し、推測しない。worktree ワークスペースの作成・削除は、ユーザーが明示的に依頼した場合だけ `herdr worktree create` と `herdr worktree remove` で行う。呼び出し元のチェックアウトを `--cwd "$PWD"`（または `--workspace "$HERDR_WORKSPACE_ID"`）で固定すること。固定しない呼び出しは呼び出し元の cwd ではなくクライアントでフォーカス中のワークスペースに従う。
 
 ## Caller pinning
 
@@ -22,9 +22,9 @@ command -v herdr >/dev/null || exit 1
 
 ## Resolve the delegation target
 
-この節を候補の解決、分岐、停止条件の正本とする。「別ペイン」「another pane」は、物理的に隣接するペインではなく、現在の Herdr サーバーにある呼び出し元のワークスペース内の別ペインを意味する。ペインではなく Herdr の worktree ワークスペースが指定された場合は [Worktree workspaces](#worktree-workspaces) に従う。これらはスキルに従うエージェント向けの運用上の安全策であり、技術的な強制境界を追加するものではない。
+この節を候補の解決、分岐、停止条件の正本とする。「別ペイン」「another pane」は物理的に隣接するペインではなく現在の Herdr サーバーにある呼び出し元のワークスペース内の別ペインを意味する。ペインではなく Herdr の worktree ワークスペースが指定された場合は [Worktree workspaces](#worktree-workspaces) に従う。これらはスキルに従うエージェント向けの運用上の安全策であり、技術的な強制境界を追加するものではない。
 
-強い境界に必要な不変条件と責務分担は [Technical delegation boundary](references/technical-delegation-boundary.md) に定義されている。このスキルやラッパーから、それ以上の保証を推論しない。
+強い境界に必要な不変条件と責務分担は [Technical delegation boundary](references/technical-delegation-boundary.md) に定義されている。このスキルやラッパーからそれ以上の保証を推論しない。
 
 ### Server scope
 
@@ -40,7 +40,7 @@ Herdr TUI で選択するマシンを変えても、CLI の対象サーバーは
 herdr pane list --workspace "$HERDR_WORKSPACE_ID"
 ```
 
-`$HERDR_PANE_ID` 自身は除外する。別ワークスペースのペインは [Worktree workspaces](#worktree-workspaces) で許可された辺の場合だけ候補となる。その場合も、混合インベントリではなく `herdr pane list --workspace <that-workspace-id>` または `herdr worktree create` の応答から解決する。全体の `workspace list`、引数なしの `pane list` や `agent list`、`pane layout`、`herdr machine list`、その他のマシン横断の統合一覧、UI フォーカスは読み取り専用の調査資料としてだけ使い、そこから委譲候補を選ばない。
+`$HERDR_PANE_ID` 自身は除外する。別ワークスペースのペインは [Worktree workspaces](#worktree-workspaces) で許可された辺の場合だけ候補となる。その場合も混合インベントリではなく `herdr pane list --workspace <that-workspace-id>` または `herdr worktree create` の応答から解決する。全体の `workspace list`、引数なしの `pane list` や `agent list`、`pane layout`、`herdr machine list`、その他のマシン横断の統合一覧、UI フォーカスは読み取り専用の調査資料としてだけ使い、そこから委譲候補を選ばない。
 
 明示された条件を満たすペインがちょうど 1 つの場合だけ選択する。0 件、複数件、不明なペインメタデータ、JSON/API エラーは同様に扱う。代替候補を推測せず、[When the requested agent is absent](#when-the-requested-agent-is-absent) へ進むかユーザーに確認する。
 
@@ -54,7 +54,7 @@ herdr pane neighbor \
   --direction <left|right|up|down>
 ```
 
-方向を指定しない「隣」は、同じ起点から 4 方向すべてを問い合わせ、返された `neighbor_pane_id` を重複排除し、明示された条件を満たすペインがちょうど 1 つのときだけ使用する。複数残る場合は方向またはペインを質問する。各方向で返る隣接ペインは最大 1 つで、Herdr は距離・重なり・レイアウト順で解決する。
+方向を指定しない「隣」は同じ起点から 4 方向すべてを問い合わせ、返された `neighbor_pane_id` を重複排除し、明示された条件を満たすペインがちょうど 1 つのときだけ使用する。複数残る場合は方向またはペインを質問する。各方向で返る隣接ペインは最大 1 つで、Herdr は距離・重なり・レイアウト順で解決する。
 
 対象として読むのは `neighbor_pane_id` だけ。フィールドが存在しない、または null なら隣接ペインはない。`pane_id`（起点）へフォールバックしない。対象の解決に `--current`、`--pane` なしの neighbor、引数なしの `pane layout` を使わない。終了コードが非 0、不正な JSON、ワークスペース不一致の場合は停止し、グローバル検索へフォールバックしない。
 
@@ -68,7 +68,7 @@ herdr pane neighbor \
 - 位置指定あり：解決した隣接ペインが空の対話シェルなら使用する。隣接ペインがなく、方向も指定されていない場合は、`$HERDR_PANE_ID` から明示的に分割して隣のペインを作る。指定方向に安全に作れない場合は別方向を推測せず、ユーザーに確認する。
 - `$HERDR_WORKSPACE_ID` 内に利用可能なペインがなければ、`$HERDR_PANE_ID` から明示的に分割する。
 
-分割とエージェント起動で返る ID はすべて JSON 応答から読む。起動後、委譲前に対話可能な状態と、ユーザー指定の仕様を検証する。ハーネス別の実効値を読む。Pi はエージェントが `$PI_*` から出す `effective:` 行、Claude は共有ランチャー `start-agent.sh` が出す `effective:` 行を正本とし、不明な値を一致とみなさない。起動は [Pane operations](#pane-operations) に従う。「指定エージェントがいない」と「利用可能なペインがない」を同一視しない。エージェント不在時の標準動作が分割というわけではない。
+分割とエージェント起動で返る ID はすべて JSON 応答から読む。起動後、委譲前に対話可能な状態とユーザー指定の仕様を検証する。ハーネス別の実効値を読む。Pi はエージェントが `$PI_*` から出す `effective:` 行、Claude は共有ランチャー `start-agent.sh` が出す `effective:` 行を正本とし、不明な値を一致とみなさない。起動は [Pane operations](#pane-operations) に従う。「指定エージェントがいない」と「利用可能なペインがない」を同一視しない。エージェント不在時の標準動作が分割というわけではない。
 
 ## Multi-pane layout
 
@@ -83,14 +83,14 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 計画済みレイアウトに限り、次の 2 つの例外がある。
 
-- 無関係な空のシェルを流用しない。プランナーは既存ペインを計画したセルへ移動できないため。単一ペインの委譲では [When the requested agent is absent](#when-the-requested-agent-is-absent) の再利用ルールを維持する。
+- 無関係な空のシェルを流用しない。プランナーは既存ペインを計画したセルへ移動できないためである。単一ペインの委譲では [When the requested agent is absent](#when-the-requested-agent-is-absent) の再利用ルールを維持する。
 - 現在のタブにチームが収まらないとプランナーが報告した場合は、確認なしで新しいタブを作成してよい。ワークスペースや worktree の作成には引き続き明示的なユーザー依頼が必要。
 
 ## Async delegation
 
 通常の委譲は fire-and-forget で、`--wait` を使わない。既存エージェントへタスクを送り、後のターンで `herdr agent get` と `herdr agent read` を使って状態とターミナル出力を確認する。
 
-親子間の直接的な結果返却には、次の薄いラッパーを使う。子がサンドボックス内などで Herdr CLI やサーバーを使えないと分かっている場合は、委譲前に [親側で回収する](references/async-delegation.md#parent-side-result-collection) 方式を選ぶ（基準値の取得、`--collect` での委譲、`parent-collect-result.sh` での回収）。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
+親子間の直接的な結果返却には次の薄いラッパーを使う。子がサンドボックス内などで Herdr CLI やサーバーを使えないと分かっている場合は、委譲前に [親側で回収する](references/async-delegation.md#parent-side-result-collection) 方式を選ぶ（基準値の取得、`--collect` での委譲、`parent-collect-result.sh` での回収）。`<herdr-skill-dir>` は実際に読んだ `SKILL.md` のディレクトリの絶対パスに置き換え、コマンドは単体で直接実行する。
 
 ```bash
 "<herdr-skill-dir>/scripts/parent-delegate-async.sh" <child-pane> "<prompt>"
@@ -105,7 +105,7 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 ラッパーは引数と環境を検証し、既存の `herdr agent prompt` を 1 回呼ぶ。直接返却時の表示名取得に失敗した場合はペイン ID だけを使う。ラッパーは待機、再試行、キューイング、状態永続化、Herdr リソース作成を行わない。
 
-結果の返却待ちで親をブロックしない。直接返却では親ペインにプロンプトが届く。ツール呼び出し中なら Pi は steering、Claude は queue として受け取り、現在のツール呼び出しが完了してから処理する。親回収では、バックグラウンドコマンドの終了を次のターンとして親へ返せるハーネスなら、`parent-collect-result.sh --wait <timeout-ms>` をバックグラウンドで開始してターンを終える。返せないハーネスでは、次のターンに `--wait` なしで回収する。どちらも `sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。
+結果の返却待ちで親をブロックしない。直接返却では親ペインにプロンプトが届く。ツール呼び出し中なら Pi は steering、Claude は queue として受け取り、現在のツール呼び出しが完了してから処理する。親回収では、バックグラウンドコマンドの終了を次のターンとして親へ返せるハーネスなら、`parent-collect-result.sh --wait <timeout-ms>` をバックグラウンドで開始してターンを終える。返せないハーネスでは次のターンに `--wait` なしで回収する。どちらも `sleep` によるポーリングのような長いフォアグラウンドコマンドで親を占有しない。
 
 作業中の親への返却でエージェント種別に固有の問題が見つかった場合は、停止して再現手順を記録する。ラッパーへ待機やキューイングを追加しない。
 
@@ -115,7 +115,7 @@ herdr/scripts/pane-layout.sh apply --count <panes> --label <team>
 
 - `same-workspace`：送信元と送信先が同じワークスペース。
 - `worktree-team`：`herdr workspace list` で両ワークスペースの `worktree.repo_root` が同じで、片方だけがリンク済み worktree（`worktree.is_linked_worktree`）である。元チェックアウトからリンク済み worktree への委譲と、worktree から元チェックアウトへの返却が可能。2 つのリンク済み worktree 同士、または同じリポジトリの 2 つのチェックアウトは、`repo_root` が同じでも該当しない。
-- `granted`：委譲スコープファイルに、両方向に適用される有効期限内の記録が存在する。形状ルールから導けない辺を人間が承認した場合は `herdr/scripts/scope-grant.sh` で grant を記録・一覧・取消する。`--target-repo` は特定のワークスペース ID ではなく、そのリポジトリの全ワークスペースに grant を与える。記録はサーバー内でのみ一意なワークスペース ID をキーとし、ファイルはユーザー単位で共有される。そのため、同一ユーザーの別 Herdr サーバーに同じ ID のワークスペースペアがあっても記録上は適用されるが、サーバー間の委譲は引き続き非対応。
+- `granted`：委譲スコープファイルに、両方向に適用される有効期限内の記録が存在する。形状ルールから導けない辺を人間が承認した場合は `herdr/scripts/scope-grant.sh` で grant を記録・一覧・取消する。`--target-repo` は特定のワークスペース ID ではなくそのリポジトリの全ワークスペースに grant を与える。記録はサーバー内でのみ一意なワークスペース ID をキーとし、ファイルはユーザー単位で共有される。そのため、同一ユーザーの別 Herdr サーバーに同じ ID のワークスペースペアがあっても記録上は適用されるが、サーバー間の委譲は引き続き非対応。
 
 ラッパーは書き込み直前に `herdr/scripts/lib/scope.sh` で各辺を分類する。拒否時は終了コード 3、stderr に `scope-reject: <reason>` を出し、対象に何も書かない。scope 拒否は通信失敗と区別する。判断不能なものもすべて拒否する。例：`herdr workspace list` の失敗・不正な結果、サーバーに存在しないワークスペース、リポジトリ間の関係不明、呼び出し元自身のペイン。grant ファイルは人間の意思の記録であって権限境界ではない。[Technical delegation boundary](references/technical-delegation-boundary.md) を参照する。
 
@@ -128,7 +128,7 @@ orchestrator-first 構成では、起動元（starter）が worktree を作成�
 
 ### Scope intent and intended crossings
 
-スコープガードの目的は、無関係なワークスペースやペインへの意図しない書き込みを防ぐことであり、意図した越境を一律に禁止することではない。`scope-reject` は、辺の検証を求めるための停止地点であって操作そのものの禁止ではない。また、ガードは [Technical delegation boundary](references/technical-delegation-boundary.md) でいう運用上の安全策であり、権限境界ではない。意図した越境は次のいずれかの経路で完了する。
+スコープガードの目的は無関係なワークスペースやペインへの意図しない書き込みを防ぐことであり、意図した越境を一律に禁止することではない。`scope-reject` は辺の検証を求めるための停止地点であって操作そのものの禁止ではない。また、ガードは [Technical delegation boundary](references/technical-delegation-boundary.md) でいう運用上の安全策であり、権限境界ではない。意図した越境は次のいずれかの経路で完了する。
 
 1. 実際の状態と対象を照合する。`herdr workspace list` と `herdr pane list --workspace <workspace-id>` でワークスペースとペインを解決し、ユーザーが指定した対象と一致することを確認する。
 2. 理由を記録し、grant を優先する。人間が `herdr/scripts/scope-grant.sh grant --source <workspace> --target <workspace>|--target-repo <path> --by <name> --task <issue-or-pr>` で辺を記録し、通常のラッパー経由で越境する。両ラッパーが書き込み直前に grant を検証するため、これを優先経路とする。
@@ -138,7 +138,7 @@ orchestrator-first 構成では、起動元（starter）が worktree を作成�
 
 ## Claude trust approval
 
-Claude のワークスペース信頼は、設定ファイルの `projects[<正規化パス>].hasTrustDialogAccepted` に記録される。共有ランチャーはこの記録を読み取り専用で確認し、`true` 以外をすべて未承認として停止する。信頼するかどうかの判断は人間のものであり、この節を手順の正本とする。ワークフロー側の SKILL は同じ文を複製せず、この節を参照する。
+Claude のワークスペース信頼は設定ファイルの `projects[<正規化パス>].hasTrustDialogAccepted` に記録される。共有ランチャーはこの記録を読み取り専用で確認し、`true` 以外をすべて未承認として停止する。信頼するかどうかの判断は人間のものであり、この節を手順の正本とする。ワークフロー側の SKILL は同じ文を複製せず、この節を参照する。
 
 未承認で停止したときは、対象の git ワークツリーのルートを渡して次を実行する。
 
@@ -148,7 +148,7 @@ herdr/scripts/claude-trust.sh "<worktree-root>"
 
 パスはシェル向けに引用して渡す。ランチャーの停止行は引用済みのコマンドを出すので、そのまま実行できる。
 
-**原則として人間が実行する。** 承認は永続する設定の書き込みであり、委譲の許可（どのペインに何をさせるか）とは別の手順である。エージェントが人間の代わりに実行できるのは、次の条件をすべて満たす場合だけ。
+**原則として人間が実行する**。承認は永続する設定の書き込みであり、委譲の許可（どのペインに何をさせるか）とは別の手順である。エージェントが人間の代わりに実行できるのは、次の条件をすべて満たす場合だけ。
 
 1. 委譲の辺（許可された経路）と、実際に起動するペインを先に確定している。
 2. 正規化した対象パス、書き込む設定ファイル、このワークツリーの `.claude/` の hooks や設定も今後信頼することになる、という 3 点を示して、その対象への別個の承諾を人間から得ている。
@@ -178,7 +178,7 @@ Antigravity CLI（`agy`）のワークスペース信頼（`trustedWorkspaces`�
 
 ランチャーは `settings.json` を読み取り専用で確認し、正規化済み実パスが既に `trustedWorkspaces` に含まれていれば `--settings` を付けずに起動する。未信頼の場合は無条件に自動信頼せず fail closed で停止する。`--dangerously-skip-permissions` は常に拒否し、セッション信頼の付与が必要なときに呼び出し側が既に `--settings` を指定している場合は `settings-conflict` で起動前に停止する。
 
-**信頼付与の判断は人間のもの。** エージェントが `--trust-workspace` を指定してよいのは、次の条件をすべて満たす場合だけ。
+**信頼付与の判断は人間のもの**。エージェントが `--trust-workspace` を指定してよいのは、次の条件をすべて満たす場合だけ。
 
 1. 委譲の辺（許可された経路）と、実際に起動するペインを先に確定している（`start-agy.sh` 自身も `lib/scope.sh` で辺を検証する）。
 2. 正規化した対象パス、`settings.json` は書き換えずセッション限定の `--settings` で `trustedWorkspaces` を渡すこと、そのセッション中は対象ディレクトリ内のプロジェクト設定（`.gemini/`、hooks、MCP サーバー、rules 等）も信頼することになる、という 3 点を示して、その対象への別個の承諾を人間から得ている。
@@ -203,6 +203,6 @@ herdr pane get <pane-id>
 ## Rules
 
 - 共有作業は現在のワークスペースと worktree 内で行う。
-- Herdr の worktree ワークスペースはユーザーの明示依頼がある場合だけ作成する。通常の独立ブランチでの作業は、現在のワークスペースと worktree に留める（[Worktree workspaces](#worktree-workspaces)）。
+- Herdr の worktree ワークスペースはユーザーの明示依頼がある場合だけ作成する。通常の独立ブランチでの作業は現在のワークスペースと worktree に留める（[Worktree workspaces](#worktree-workspaces)）。
 - 明示依頼がない限り、ペインのクローズ、エージェントの強制終了、Herdr サーバーの停止、生の Git worktree 管理を行わない。例外は 1 つだけ。`herdr-issue-pr-workflow` は完了時に自身が作成し、一度も委譲していない `ui-tester` ペインを `herdr pane close <pane-id>` で閉じる（[herdr-issue-pr-workflow](../herdr-issue-pr-workflow/SKILL.md#completion)）。
 - ワークスペース境界を越えてエージェントを直接起動したりプロンプトを送ったりしない。まず辺を分類するラッパー、`herdr/scripts/worktree-team-start.sh`、または `herdr/scripts/start-agy.sh` を使い、`scope-reject` なら迂回や再試行をせず停止する（[Scope intent and intended crossings](#scope-intent-and-intended-crossings)）。
