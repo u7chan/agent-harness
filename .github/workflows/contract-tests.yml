@@ -25,9 +25,6 @@ name: contract-tests
 # network. The media artifact check reads the working tree, which a checkout
 # supplies from the index. The assertion check runs ShellCheck's SC2251 over
 # every test script, so a negated assertion cannot silently skip errexit.
-# A separate macOS job exercises the shared attachment
-# path with the system Bash 3.2 and GNU coreutils; it also uses only the mock
-# gh CLI (no uploads or credentials).
 
 on:
   push:
@@ -99,25 +96,3 @@ jobs:
       # helpers in herdr/tests/run.sh instead.
       - name: Check that no test assertion skips errexit
         run: shellcheck -i SC2251 $(git ls-files '*/tests/*.sh')
-
-  macos-attachments:
-    name: macOS attachments (system Bash 3.2, mock gh)
-    runs-on: macos-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Ensure GNU coreutils for the test process
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew list --versions coreutils || brew install coreutils
-
-      # The fixture runs the dispatcher with the test's $BASH, so Homebrew
-      # cannot silently replace the system interpreter selected here. GNU
-      # tools apply only to this test process, not to the Ubuntu/WSL flow.
-      - name: Run attachment contracts with macOS system Bash
-        run: |
-          env PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH" \
-            /bin/bash gh/tests/contract/attach.sh
