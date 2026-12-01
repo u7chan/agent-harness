@@ -4154,6 +4154,12 @@ scripts_read_only_recorded_fields() {
   while IFS='|' read -r script golden field needle; do
     [ -n "$script" ] || continue
     count=$((count + 1))
+    # A row that lost a column must fail, not skip its check: an empty accessor
+    # is a pattern that matches every script.
+    if [ -z "$golden" ] || [ -z "$field" ] || [ -z "$needle" ]; then
+      report_failure "${BASH_SOURCE[0]}" "$LINENO" "the declaration of $script needs four columns (script|golden|field|accessor): [$script|$golden|$field|$needle]"
+      continue
+    fi
     # shellcheck disable=SC2086
     shapes="$(golden_shape ${golden//,/ })"
     case "
