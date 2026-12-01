@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -E
+
+# A failing assertion reports which test, which line, and which command failed.
+# Assertions that `!` or `||` would exempt from errexit go through the refute
+# helpers below instead, so that a refutation cannot fail unnoticed.
+current_test=''
+on_error() { # <status> <line> <command>
+  case "$-" in *e*) ;; *) return 0 ;; esac
+  printf 'FAIL: %s: %s:%s: %s (exit %s)\n' \
+    "$current_test" "${BASH_SOURCE[1]}" "$2" "$3" "$1" >&2
+}
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -525,6 +537,69 @@ pass_count=0
 pass() {
   pass_count=$((pass_count + 1))
   printf 'PASS: %s\n' "$1"
+}
+
+report_failure() { # <source> <line> <description>; names the test and the call site
+  printf 'FAIL: %s: %s:%s: %s\n' "$current_test" "$1" "$2" "$3" >&2
+  return 1
+}
+
+fail() { # <description>; stop the test with a reason
+  report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1"
+}
+
+refute() { # <description> <command...>; the command must not succeed
+  local description="$1"
+  shift
+  if "$@"; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$description"
+  fi
+}
+
+refute_in() { # <description> <pattern> <file>; the file has no line matching the pattern
+  local status=0
+  grep -q -- "$2" "$3" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: $3 matched $2"
+  elif [ "$status" -gt 1 ]; then
+    # A refutation on a file that cannot be read would otherwise pass.
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: cannot read $3 (grep exit $status)"
+  fi
+}
+
+refute_stdin() { # <description> <pattern>; stdin has no line matching the pattern
+  local status=0
+  grep -q -- "$2" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: matched $2"
+  elif [ "$status" -gt 1 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "$1: cannot search for $2 (grep exit $status)"
+  fi
+}
+
+refute_call() { # <command>; the fake herdr never received the command
+  local status=0
+  grep -q -- "^$1" "$HERDR_TEST_CALLS" || status=$?
+  if [ "$status" -eq 0 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "the fake herdr ran $1"
+  elif [ "$status" -gt 1 ]; then
+    report_failure "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}" "cannot read $HERDR_TEST_CALLS (grep exit $status)"
+  fi
+}
+
+expect_refused() { # <description> <command...>; the refutation must stop the test
+  local description="$1"
+  shift
+  local status
+  set +e
+  ( "$@" ) 2>/dev/null
+  status=$?
+  set -e
+  if [ "$status" -ne 1 ]; then
+    printf 'FAIL: %s: expected the refutation to stop the test, got exit %s\n' \
+      "$description" "$status" >&2
+    return 1
+  fi
 }
 
 expect_rc() {
@@ -1305,7 +1380,7 @@ cross_repo_edges_are_rejected() {
   # A workspace without repository information.
   expect_scope_reject repo-mismatch "$PARENT_SCRIPT" wF:p2 'prompt'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 sibling_edges_are_rejected() {
@@ -1320,7 +1395,7 @@ sibling_edges_are_rejected() {
   expect_scope_reject duplicate-checkout env HERDR_WORKSPACE_ID=wD HERDR_PANE_ID=wD:p1 \
     "$CHILD_SCRIPT" wG:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 write_expired_grant() {
@@ -1403,7 +1478,7 @@ grants_allow_undecidable_edges() {
   expect_scope_reject repo-mismatch env HERDR_WORKSPACE_ID=wF HERDR_PANE_ID=wF:p1 \
     "$CHILD_SCRIPT" wG:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 
   # The same --target-repo grant covers both directions once the plain
   # workspace is its source: then the counterpart side reports the granted
@@ -1460,7 +1535,7 @@ workspace_list_failure_is_rejected() {
     env HERDR_TEST_WORKSPACES="$TEST_TMP/no-such-workspaces.json" \
     "$CHILD_SCRIPT" wB:p2 completed 'body'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 self_targets_are_rejected() {
@@ -1471,7 +1546,7 @@ self_targets_are_rejected() {
   expect_scope_reject self-pane env HERDR_WORKSPACE_ID=wB HERDR_PANE_ID=wB:p1 \
     "$PARENT_SCRIPT" wB:p1 'prompt'
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^agent prompt' "$HERDR_TEST_CALLS"
+  refute_call 'agent prompt'
 }
 
 scope_grant_cli() {
@@ -1962,7 +2037,7 @@ shared_launcher_pi_arguments() {
   grep -Fqx 'effective: harness=pi provider=openrouter model=anthropic/claude-x effort=- thinking=max permission_requested=- requested=pi:openrouter/anthropic/claude-x/max' <<< "$err"
   [ "$(line_of "$err" '^launch: ')" -lt "$(line_of "$err" '^agent-start-marker$')" ]
   [ "$(line_of "$err" '^agent-start-marker$')" -lt "$(line_of "$err" '^effective: ')" ]
-  ! grep -q '^probe: ' <<< "$err"
+  refute_stdin 'the explicit launch prints no probe line' '^probe: ' <<< "$err"
 
   # A canonical specification from a profile and a legacy unprefixed value are
   # parsed by the shared grammar and launched with the same three flags.
@@ -2047,7 +2122,7 @@ shared_launcher_pi_effective() {
     set -e
     [ "$rc" -eq 1 ]
     grep -Fq 'does not match the requested specification' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$mode: a mismatch stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
   # An unusable agent_session and a record that never appears stop as well.
@@ -2060,7 +2135,7 @@ shared_launcher_pi_effective() {
     set -e
     [ "$rc" -eq 1 ]
     grep -Fq 'usable agent_session path' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$kind: an unusable agent_session stops before reporting effective values" '^effective: ' <<< "$err"
   done
 
   for mode in empty partial no-write; do
@@ -2072,7 +2147,7 @@ shared_launcher_pi_effective() {
     set -e
     [ "$rc" -eq 1 ]
     grep -Fq 'did not report model and thinking values' <<< "$err"
-    ! grep -q '^effective: ' <<< "$err"
+    refute_stdin "$mode: a record without model and thinking stops before reporting effective values" '^effective: ' <<< "$err"
   done
   reset_logs
   set +e
@@ -2082,7 +2157,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Eq 'unreadable entry|initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'an unreadable session record stops before reporting effective values' '^effective: ' <<< "$err"
 
   # Only the first model_change and thinking_level_change are authoritative: a
   # later switch must not win, and a wrong first value is not repaired by a
@@ -2098,7 +2173,7 @@ shared_launcher_pi_effective() {
   rc=$?
   set -e
   [ "$rc" -eq 1 ]
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a wrong first value is not repaired by a later match' '^effective: ' <<< "$err"
 
   # The first thinking level is authoritative too.
   reset_logs
@@ -2109,7 +2184,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'does not match the requested specification' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a wrong first thinking level stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A broken initial entry is not skipped for a later matching one.
   reset_logs
@@ -2120,7 +2195,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'unreadable' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a broken initial entry is not skipped for a later match' '^effective: ' <<< "$err"
 
   # More than one JSON value on an initial line is not skipped for a later one.
   reset_logs
@@ -2131,7 +2206,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'multiple entries on one line' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a line with several JSON values is not skipped for a later match' '^effective: ' <<< "$err"
 
   # A conversation entry before both initial values stops the read.
   reset_logs
@@ -2142,7 +2217,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a conversation entry before the initial values stops the read' '^effective: ' <<< "$err"
 
   # A custom_message line is also a conversation boundary and is not parsed.
   reset_logs
@@ -2153,7 +2228,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'initial entries are missing before the conversation' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a custom message before the initial values stops the read' '^effective: ' <<< "$err"
 
   # One deadline covers the path lookup, the probe, and the record. The
   # bounded call itself must stop at the deadline, not after a slow IPC reply.
@@ -2164,7 +2239,7 @@ shared_launcher_pi_effective() {
   rc=$?
   set -e
   [ "$rc" -eq 1 ]
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'the path lookup and the probe share one deadline' '^effective: ' <<< "$err"
 
   reset_logs
   set +e
@@ -2175,7 +2250,7 @@ shared_launcher_pi_effective() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Eq 'could not be prompted|did not appear|did not report model and thinking values' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a record that appears after the deadline stops the launch' '^effective: ' <<< "$err"
 
   # A record written shortly after readiness is still read within the bound.
   reset_logs
@@ -2201,10 +2276,10 @@ shared_launcher_claude_preflight() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'Claude is not ready to start: command=auth-status result=unauthenticated' <<< "$err"
-  ! grep -q 'never-printed@example.invalid' <<< "$err"
-  ! grep -q 'email' <<< "$err"
+  refute_stdin 'the auth failure never prints the account email' 'never-printed@example.invalid' <<< "$err"
+  refute_stdin 'the auth failure never mentions the email field' 'email' <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
-  ! grep -q '^pane get ' "$HERDR_TEST_CALLS"
+  refute_call 'pane get '
 
   # The trust file is read-only and fail closed: a missing file, an unreadable
   # file, invalid JSON, an unexpected shape, `false`, and a project without the
@@ -2260,8 +2335,8 @@ shared_launcher_claude_preflight() {
     trusted_path="$(realpath -m -- "$CLAUDE_TRUSTED_DIR")"
     grep -Fqx "claude-trust: $trusted_path が未承認です（state: $expected_state）。人間が \`'$TRUST_SCRIPT' '$trusted_path'\` を実行して承認を記録するか、そのディレクトリで claude を一度起動して TUI で trust を承認してください。手順: herdr/SKILL.md の \"Claude trust approval\"。" <<< "$err"
     [ ! -s "$HERDR_TEST_STARTS" ]
-    ! grep -q '^launch: ' <<< "$err"
-    ! grep -q '^probe: ' <<< "$err"
+    refute_stdin "$case_name: a refused trust prints no launch line" '^launch: ' <<< "$err"
+    refute_stdin "$case_name: a refused trust prints no probe line" '^probe: ' <<< "$err"
     [ "$case_name" != unreadable ] || chmod 600 "$config/.claude.json"
     if [ -e "$config/before" ]; then
       cmp -s "$config/.claude.json" "$config/before"
@@ -2289,7 +2364,7 @@ shared_launcher_claude_preflight() {
     "$LAUNCHER" wB:p2 review --harness claude --model claude-haiku-5-5 --effort high \
     --permission-mode auto 2>&1 >/dev/null)"
   grep -Fqx "agent start review --kind claude --pane wB:p2 --timeout 60000 -- --model claude-haiku-5-5 --effort high --permission-mode auto --settings $settings" "$HERDR_TEST_STARTS"
-  ! grep -q 'dangerously-skip-permissions' <<< "$(<"$HERDR_TEST_STARTS")"
+  refute_stdin 'the launcher never passes a permission-skipping flag' 'dangerously-skip-permissions' < "$HERDR_TEST_STARTS"
   grep -Fqx "probe: $probe" <<< "$err"
   grep -Fqx 'effective: harness=claude provider=- model=claude-haiku-5-5 effort=high thinking=- permission_requested=auto requested=claude:claude-haiku-5-5/high/auto' <<< "$err"
   [ "$(line_of "$err" '^probe: ')" -lt "$(line_of "$err" '^launch: ')" ]
@@ -2356,7 +2431,7 @@ shared_launcher_claude_verification() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'the launched Claude model does not match the requested specification: launched=claude-other-9' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude model mismatch stops before reporting effective values' '^effective: ' <<< "$err"
   grep -q '^launch: ' <<< "$err"
 
   # An explicit alias is a one-off: the reported canonical model is the result,
@@ -2388,7 +2463,7 @@ shared_launcher_claude_verification() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'the launched Claude effort does not match the requested specification: launched=low' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude effort mismatch stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A statusline without .effort.level is "not available", not a value.
   reset_logs
@@ -2400,7 +2475,7 @@ shared_launcher_claude_verification() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'did not report an effort level' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin 'a Claude record without an effort stops before reporting effective values' '^effective: ' <<< "$err"
 
   # A statusline without .model.id is unusable too.
   reset_logs
@@ -2424,8 +2499,8 @@ shared_launcher_claude_verification() {
   [ "$rc" -eq 1 ]
   grep -Fq 'did not report wB:p2 within 300ms' <<< "$err"
   grep -q '^launch: ' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_stdin 'a launch that never reported a model has no effective line' '^effective: ' <<< "$err"
+  refute_call 'pane close'
 
   # A record from another launch in the same pane is never read as this one's.
   reset_logs
@@ -2437,7 +2512,7 @@ shared_launcher_claude_verification() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq "another launch's record" <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
+  refute_stdin "a stale record from another launch has no effective line" '^effective: ' <<< "$err"
 
   # A blocked agent receives no work: the launcher stops and leaves the pane.
   reset_logs
@@ -2449,8 +2524,8 @@ shared_launcher_claude_verification() {
   set -e
   [ "$rc" -eq 1 ]
   grep -Fq 'is blocked; resolve the prompt in the pane' <<< "$err"
-  ! grep -q '^effective: ' <<< "$err"
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_stdin 'a blocked agent has no effective line' '^effective: ' <<< "$err"
+  refute_call 'pane close'
 }
 
 worktree_team_start_claude_mode() {
@@ -2522,7 +2597,7 @@ worktree_team_start_claude_mode() {
   [ -s "$HERDR_TEST_STARTS" ]
   [ ! -s "$HERDR_TEST_RENAMES" ]
   [ ! -e "$HERDR_TEST_TARGET" ]
-  ! grep -q '^pane close' "$HERDR_TEST_CALLS"
+  refute_call 'pane close'
 
   unset HERDR_TEST_PANE_CWD
 }
@@ -2567,13 +2642,16 @@ call_counts_are_exactly_once() {
 }
 
 wrappers_are_thin() {
-  ! grep -Eq -- '--wait|herdr (workspace|worktree|agent (get|read))' \
-    "$PARENT_SCRIPT" "$CHILD_SCRIPT"
-  ! grep -Eq -- 'herdr (pane|workspace|worktree|agent (get|read))' \
-    "$CHILD_SCRIPT"
+  refute 'the wrappers make no polling or state call' \
+    grep -Eq -- '--wait|herdr (workspace|worktree|agent (get|read))' "$PARENT_SCRIPT" "$CHILD_SCRIPT"
+  refute 'the child wrapper makes no pane or state call' \
+    grep -Eq -- 'herdr (pane|workspace|worktree|agent (get|read))' "$CHILD_SCRIPT"
   # The parent may resolve the display name with exactly one read-only lookup.
   grep -Eq 'herdr pane get' "$PARENT_SCRIPT"
-  ! grep -Eo 'herdr pane [[:alnum:]_-]+' "$PARENT_SCRIPT" | grep -Fxv 'herdr pane get'
+  if grep -Eo 'herdr pane [[:alnum:]_-]+' "$PARENT_SCRIPT" | grep -Fxv 'herdr pane get'; then
+    fail 'the parent reads panes with a command other than pane get'
+    return 1
+  fi
   # Success path: one pane get and one agent prompt, no duplicates.
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$PARENT_SCRIPT" wG:p2 'run the child'
@@ -2586,10 +2664,10 @@ wrappers_are_thin() {
   # Same-workspace delegation never consults workspace state.
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$PARENT_SCRIPT" wG:p2 'run the child'
-  ! grep -q '^workspace ' "$HERDR_TEST_CALLS"
+  refute_call 'workspace '
   : > "$HERDR_TEST_CALLS"
   HERDR_TEST_RC=0 "$CHILD_SCRIPT" wG:p2 completed 'body'
-  ! grep -q '^workspace ' "$HERDR_TEST_CALLS"
+  refute_call 'workspace '
 }
 
 pane_layout_plan_grids() {
@@ -2807,7 +2885,7 @@ pane layout --pane wG:p1
 EOF
 )"
   assert_layout_calls "$expected"
-  ! grep -q '^tab create' "$HERDR_TEST_LAYOUT_CALLS"
+  refute_in 'the apply path creates no new tab' '^tab create' "$HERDR_TEST_LAYOUT_CALLS"
 
   # A caller that does not start at the tab origin: the split ratios are
   # relative to the caller rectangle, and verification offsets every planned
@@ -2859,7 +2937,7 @@ EOF
 )"
   assert_layout_calls "$expected"
   # The caller pane is never split or resized.
-  ! grep -q 'wG:p1' "$HERDR_TEST_STATE/splits"
+  refute_in 'the caller pane is never split or resized' 'wG:p1' "$HERDR_TEST_STATE/splits"
 
   # A larger team uses two tabs, labelled with the -2 suffix, larger first.
   reset_layout_state 300x60 0 0 300 60
@@ -3114,7 +3192,7 @@ claude_trust_writer() {
     grep -Fq 'result: refused' <<< "$trust_out"
     cmp -s "$config/.claude.json" "$before"
   fi
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'the trust file never holds a non-finite number' 'Infinity' "$config/.claude.json"
 
   # A non-standard constant is a syntax error for the CLI. A trusted record
   # next to it must not become an `already-approved` success, and the file must
@@ -3427,7 +3505,7 @@ SCRIPT
   [ "$rc" -eq 1 ]
   grep -Fq "claude-trust: $target が未承認です（state: false）。" <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'a refused write never leaves a non-finite number' 'Infinity' "$config/.claude.json"
 
   # The writer decides on the snapshot it read under the lock: the swap never
   # becomes an `already-approved` success.
@@ -3437,9 +3515,9 @@ SCRIPT
     "$TRUST_SCRIPT" "$target"
   [ "$trust_rc" -eq 0 ]
   grep -Fq 'result: approved' <<< "$trust_out"
-  ! grep -Fq 'already-approved' <<< "$trust_out"
+  refute_stdin 'the first approval is not reported as already approved' 'already-approved' <<< "$trust_out"
   trust_approved "$config" "$target"
-  ! grep -Fq 'Infinity' "$config/.claude.json"
+  refute_in 'the approval keeps valid JSON' 'Infinity' "$config/.claude.json"
 }
 
 claude_trust_document_contract() {
@@ -3468,7 +3546,7 @@ claude_trust_document_contract() {
   # The workflows point at the authority and never copy the stop line.
   for workflow in herdr-issue-review herdr-pr-review-workflow herdr-issue-pr-workflow; do
     grep -Fq '../herdr/SKILL.md#claude-trust-approval' "$HERDR_DIR/../$workflow/SKILL.md"
-    ! grep -Fq 'claude-trust: <path>' "$HERDR_DIR/../$workflow/SKILL.md"
+    refute 'the workflow never copies the stop line' grep -Fq 'claude-trust: <path>' "$HERDR_DIR/../$workflow/SKILL.md"
   done
 
   # The launcher's stop line names the writer and the shared procedure.
@@ -3583,13 +3661,51 @@ EOF
 }
 
 
-run_test() {
-  local test_name="$1"
-  "$test_name"
-  pass "$test_name"
+refutations_are_enforced() {
+  local fixture="$TEST_TMP/refute-fixture.txt"
+  local bad_fixture="$TEST_TMP/refute-bad-fixture.txt"
+  local err status
+  printf 'launch: ok\n' > "$fixture"
+  printf 'Infinity\n' > "$bad_fixture"
+
+  # Each helper passes when the forbidden value is absent.
+  refute_stdin 'an absent line passes' '^effective: ' <<< 'launch: ok'
+  refute_in 'an absent literal passes' 'Infinity' "$fixture"
+  refute 'a failing command passes' false
+
+  # Each helper stops the test when it is present.
+  expect_refused 'a present stderr line' \
+    refute_stdin 'a present line' '^effective: ' <<< 'effective: x'
+  expect_refused 'a present file line' \
+    refute_in 'a present literal' 'Infinity' "$bad_fixture"
+  expect_refused 'an unreadable file' \
+    refute_in 'an unreadable file' 'Infinity' "$TEST_TMP/no-such-file.txt"
+  expect_refused 'a succeeding command' \
+    refute 'a succeeding command' true
+  expect_refused 'a direct failure' fail 'a deliberate failure'
+  printf 'agent close wB:p2\n' >> "$HERDR_TEST_CALLS"
+  expect_refused 'a recorded call' refute_call 'agent close'
+  : > "$HERDR_TEST_CALLS"
+
+  # A firing refutation names the test, its own call site, and the pattern, so
+  # a failing run does not depend on the last PASS line to locate the assertion.
+  set +e
+  err="$(refute_in 'a present literal' 'Infinity' "$bad_fixture" 2>&1)"
+  status=$?
+  set -e
+  [ "$status" -eq 1 ]
+  grep -Fq 'FAIL: refutations_are_enforced: ' <<< "$err"
+  grep -Fq 'run.sh:' <<< "$err"
+  grep -Fq "$bad_fixture matched Infinity" <<< "$err"
 }
 
-expected_count=55
+run_test() {
+  current_test="$1"
+  "$1"
+  pass "$1"
+}
+
+expected_count=56
 
 run_test parent_success
 run_test parent_collect_prompt
@@ -3646,6 +3762,7 @@ run_test markdown_same_file_anchor_is_checked
 run_test markdown_file_anchor_is_checked
 run_test markdown_other_skill_heading_rename_is_rejected
 run_test markdown_code_examples_are_ignored
+run_test refutations_are_enforced
 
 [ "$pass_count" -eq "$expected_count" ] || {
   printf 'FAIL: expected %s tests, got %s\n' "$expected_count" "$pass_count" >&2

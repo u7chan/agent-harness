@@ -21,7 +21,9 @@ name: contract-tests
 # distribution suite (it drives dist.sh against throwaway file:// repositories).
 # The markdown check reads only local files and resolves nothing over the
 # network. The media artifact check reads the working tree, which a checkout
-# supplies from the index. A separate macOS job exercises the shared attachment
+# supplies from the index. The assertion check runs ShellCheck's SC2251 over
+# every test script, so a negated assertion cannot silently skip errexit.
+# A separate macOS job exercises the shared attachment
 # path with the system Bash 3.2 and GNU coreutils; it also uses only the mock
 # gh CLI (no uploads or credentials).
 
@@ -88,6 +90,13 @@ jobs:
 
       - name: Run markdown link and anchor check
         run: scripts/check-markdown-links.sh $(jq -r '.skills[]' skills.json)
+
+      # `! cmd` outside an `if` condition is exempt from errexit, so an
+      # assertion written that way can fail without stopping its suite. SC2251
+      # reports exactly that shape; the suites use `if … fi` or the refute
+      # helpers in herdr/tests/run.sh instead.
+      - name: Check that no test assertion skips errexit
+        run: shellcheck -i SC2251 $(git ls-files '*/tests/*.sh')
 
   macos-attachments:
     name: macOS attachments (system Bash 3.2, mock gh)
