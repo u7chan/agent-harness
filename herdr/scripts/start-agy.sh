@@ -157,6 +157,9 @@ case "$args_state" in
   duplicate-settings)
     refuse_trust '--settings は複数回指定できません（duplicate-settings）。'
     ;;
+  unparseable-args)
+    refuse_trust 'agy の引数を安全に解析できません（未知のフラグまたは値不足: unparseable-args）。'
+    ;;
   *)
     fail "unexpected argument inspection state: ${args_state}"
     ;;
@@ -196,10 +199,16 @@ fi
 pane_json=''
 pane_json="$(herdr pane get "$pane" 2>/dev/null)" || fail "cannot inspect pane ${pane}"
 # `foreground_cwd` is the directory the pane's foreground process runs in;
-# absent or empty falls back to `cwd` (same rule as start-agent.sh).
-pane_cwd="$(jq -r '.result.pane | (.foreground_cwd // "") as $foreground
-  | if $foreground == "" then (.cwd // "") else $foreground end' \
-  <<< "$pane_json" 2>/dev/null)" || pane_cwd=''
+# absent or empty falls back to `cwd` (same rule as start-agent.sh). Append a
+# trailing sentinel so Bash command substitution cannot strip a trailing LF
+# from a path before control-character validation rejects it.
+pane_cwd_raw="$(jq -r '.result.pane | (.foreground_cwd // "") as $foreground
+  | (if $foreground == "" then (.cwd // "") else $foreground end) + "x"' \
+  <<< "$pane_json" 2>/dev/null)" || pane_cwd_raw=''
+case "$pane_cwd_raw" in
+  *x) pane_cwd="${pane_cwd_raw%x}" ;;
+  *) pane_cwd='' ;;
+esac
 [ -n "$pane_cwd" ] || fail "pane ${pane} reported no working directory"
 
 real_cwd="$(agy_trust_normalize_existing_dir "$pane_cwd")" ||
@@ -255,7 +264,7 @@ fi
 settings_json=''
 if [ "$inject_settings" -eq 1 ]; then
   if [ "$args_state" = has-settings ]; then
-    refuse_trust "--settings が既に指定されているため、trustedWorkspaces を自動付与できません（settings-conflict）。--settings を外して再実行するか、呼び出し側の --settings JSON に trustedWorkspaces を含めてください。"
+    refuse_trust "--settings が既に指定されているため、trustedWorkspaces を自動付与できません（settings-conflict）。--settings を外して再実行するか、そのディレクトリで agy を手動起動して信頼ダイアログで承認してから再実行してください。"
   fi
   settings_json="$(agy_trust_build_settings_json "$real_cwd")" ||
     fail "cannot serialize trustedWorkspaces JSON for ${real_cwd}"

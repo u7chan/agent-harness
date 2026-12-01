@@ -194,15 +194,23 @@ case "${1:-}" in
         elif [ "$session_kind" = empty ]; then
           session_field=',"agent_session":{"agent":"pi","kind":"path","value":""}'
         fi
+        case "$pane_cwd" in
+          *$'\n'*|*$'\r'*|*\"*|*\\*)
+            pane_cwd_json="$(jq -Rn --arg s "$pane_cwd" '$s')"
+            ;;
+          *)
+            pane_cwd_json="\"$pane_cwd\""
+            ;;
+        esac
         if [ "${HERDR_TEST_PANE_NO_FOREGROUND:-0}" = 1 ]; then
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s"%s},"type":"pane_info"}}\n' \
-            "${3:-}" "$pane_cwd" "$session_field"
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":%s%s},"type":"pane_info"}}\n' \
+            "${3:-}" "$pane_cwd_json" "$session_field"
         elif [ "${HERDR_TEST_PANE_EMPTY_FOREGROUND:-0}" = 1 ]; then
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":""%s},"type":"pane_info"}}\n' \
-            "${3:-}" "$pane_cwd" "$session_field"
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":%s,"foreground_cwd":""%s},"type":"pane_info"}}\n' \
+            "${3:-}" "$pane_cwd_json" "$session_field"
         else
-          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":"%s","foreground_cwd":"%s"%s},"type":"pane_info"}}\n' \
-            "${3:-}" "$pane_cwd" "$pane_cwd" "$session_field"
+          printf '{"id":"cli:pane:get","result":{"pane":{"pane_id":"%s","cwd":%s,"foreground_cwd":%s%s},"type":"pane_info"}}\n' \
+            "${3:-}" "$pane_cwd_json" "$pane_cwd_json" "$session_field"
         fi
         ;;
       layout)
@@ -3882,12 +3890,26 @@ agy_trust_library_contracts() {
       printf 'expected unreadable for directory path\n' >&2
       return 1
     fi
+    # A FIFO with no writer must be classified as unreadable immediately, never
+    # opened in a blocking read.
+    local fifo="$dir/settings.fifo"
+    mkfifo "$fifo"
+    if [ "$(timeout 2 bash -c 'source "$1"; agy_trust_state "$2" "$3"' _ "$HERDR_DIR/scripts/lib/agy-trust.sh" "$fifo" "$target")" != unreadable ]; then
+      printf 'expected unreadable without blocking for FIFO settings path\n' >&2
+      return 1
+    fi
 
-    # Symlink resolution and directory existence.
+    # Symlink resolution and directory existence (including trailing LF).
+    local lf_dir="${target}"$'\n'
+    local lf_link="$dir/lf-link"
+    mkdir -p "$lf_dir"
+    ln -s "$lf_dir" "$lf_link"
     assert_equal "$target" "$(agy_trust_normalize_existing_dir "$target_link")"
     refute 'missing directory is rejected' agy_trust_normalize_existing_dir "$dir/does-not-exist"
     refute 'regular file is rejected' agy_trust_normalize_existing_dir "$file"
     refute 'control character is rejected' agy_trust_normalize_existing_dir $'/tmp/a\nb'
+    refute 'trailing LF directory is rejected' agy_trust_normalize_existing_dir "$lf_dir"
+    refute 'symlink to trailing LF directory is rejected' agy_trust_normalize_existing_dir "$lf_link"
 
     # Allowed-root validation and path-segment boundaries.
     refute 'filesystem root / is refused as allowed root' agy_trust_validate_allowed_root '/'
@@ -3909,6 +3931,25 @@ agy_trust_library_contracts() {
         agy_trust_linked_worktree_parent "$outside"
     }
     refute 'spoofed GIT_DIR cannot turn an unrelated directory into a worktree' spoofed_parent
+
+    # A manually moved linked worktree (prunable/unregistered on the parent) is rejected.
+    local moved_repo="$dir/moved-repo"
+    local moved_orig="$dir/moved-wt-orig"
+    local moved_dest="$dir/moved-wt-dest"
+    git init -q "$moved_repo"
+    git -C "$moved_repo" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+    git -C "$moved_repo" worktree add -q "$moved_orig" -b moved-branch
+    mv "$moved_orig" "$moved_dest"
+    refute 'moved unregistered linked worktree is rejected' agy_trust_linked_worktree_parent "$moved_dest"
+
+    # A bare repository placed inside `<dir>/.git` is rejected by Git state.
+    local bare_wrap="$dir/bare-wrap"
+    local bare_wt="$dir/bare-wt"
+    mkdir -p "$bare_wrap"
+    git init -q --bare "$bare_wrap/.git"
+    git -C "$moved_repo" push -q "$bare_wrap/.git" HEAD:refs/heads/main
+    git -C "$bare_wrap/.git" worktree add -q "$bare_wt" main
+    refute 'bare repo in <dir>/.git is rejected as parent' agy_trust_linked_worktree_parent "$bare_wt"
 
     # Safe compact JSON construction with spaces, quotes, and backslashes.
     local tricky="$dir/dir with \"quotes\" and \\slash\\ and 'single'"
@@ -3937,6 +3978,11 @@ agy_trust_library_contracts() {
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args --dangerously-skip-permissions=true)"
     assert_equal 'forbidden-flag' "$(agy_trust_inspect_args -dangerously-skip-permissions=true)"
     assert_equal 'ok' "$(agy_trust_inspect_args -- --settings '{}' --dangerously-skip-permissions)"
+    assert_equal 'ok' "$(agy_trust_inspect_args --sandbox -- --settings '{}' --dangerously-skip-permissions)"
+    assert_equal 'has-settings' "$(agy_trust_inspect_args --model -- --settings='{}')"
+    assert_equal 'forbidden-flag' "$(agy_trust_inspect_args --model -- --dangerously-skip-permissions)"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args --unknown-flag -- --settings='{}')"
+    assert_equal 'unparseable-args' "$(agy_trust_inspect_args --model)"
     assert_equal 'multiline-arg' "$(agy_trust_inspect_args --model $'line1\nline2')"
   )
 }
@@ -4076,6 +4122,81 @@ agy_launcher_trust_modes() {
   assert_status 1 "$rc"
   grep -Fq 'reason: not-trusted-parent-worktree' <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # A directory ending in LF must never be truncated into an allowed sibling.
+  local lf_sibling="$base/lf-work"
+  local lf_target="${lf_sibling}"$'\n'
+  local lf_link="$base/lf-work-link"
+  mkdir -p "$lf_sibling" "$lf_target"
+  ln -s "$lf_target" "$lf_link"
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$lf_target" \
+    "$AGY_LAUNCHER" wG:p2 agy-lf --trust-under "$lf_sibling" 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'cannot normalize the working directory' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$lf_link" \
+    "$AGY_LAUNCHER" wG:p2 agy-lf --trust-under "$lf_sibling" 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'cannot normalize the working directory' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # Manually moved linked worktree and bare `<dir>/.git` parent are refused.
+  local moved_repo="$base/moved-repo"
+  local moved_orig="$base/moved-wt-orig"
+  local moved_dest="$base/moved-wt-dest"
+  git init -q "$moved_repo"
+  git -C "$moved_repo" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init
+  git -C "$moved_repo" worktree add -q "$moved_orig" -b moved-branch
+  mv "$moved_orig" "$moved_dest"
+  jq -n --arg dir "$moved_repo" '{trustedWorkspaces: [$dir]}' > "$settings"
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$moved_dest" \
+    "$AGY_LAUNCHER" wG:p2 agy-moved --trust-parent-worktree 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'reason: not-trusted-parent-worktree' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  local bare_wrap="$base/bare-wrap"
+  local bare_wt="$base/bare-wt"
+  mkdir -p "$bare_wrap"
+  git init -q --bare "$bare_wrap/.git"
+  git -C "$moved_repo" push -q "$bare_wrap/.git" HEAD:refs/heads/main
+  git -C "$bare_wrap/.git" worktree add -q "$bare_wt" main
+  jq -n --arg dir "$bare_wrap" '{trustedWorkspaces: [$dir]}' > "$settings"
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$bare_wt" \
+    "$AGY_LAUNCHER" wG:p2 agy-bare --trust-parent-worktree 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'reason: not-trusted-parent-worktree' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # Unopened FIFO settings file fails closed immediately without hanging.
+  local fifo_settings="$base/settings.fifo"
+  mkfifo "$fifo_settings"
+  reset_logs
+  set +e
+  err="$(timeout 2 env ANTIGRAVITY_SETTINGS_FILE="$fifo_settings" HERDR_TEST_PANE_CWD="$outside" \
+    "$AGY_LAUNCHER" wG:p2 agy-fifo --timeout 10 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'state: unreadable, reason: unapproved' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
 }
 
 agy_launcher_safety_and_collisions() {
@@ -4095,6 +4216,7 @@ agy_launcher_safety_and_collisions() {
   set -e
   assert_status 1 "$rc"
   grep -Fq 'settings-conflict' <<< "$err"
+  refute_stdin 'settings-conflict guidance stays actionable for start-agy.sh' '呼び出し側の --settings JSON に trustedWorkspaces を含めて' <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
 
   reset_logs
@@ -4105,7 +4227,51 @@ agy_launcher_safety_and_collisions() {
   set -e
   assert_status 1 "$rc"
   grep -Fq 'settings-conflict' <<< "$err"
+  refute_stdin 'settings-conflict guidance stays actionable for start-agy.sh' '呼び出し側の --settings JSON に trustedWorkspaces を含めて' <<< "$err"
   [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # A value-taking flag consuming `--` must not hide a following --settings or
+  # forbidden flag; unknown or incomplete flags fail closed before launch.
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --model -- --settings='{}' 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'settings-conflict' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --model -- --dangerously-skip-permissions 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq -- '--dangerously-skip-permissions は使用できません' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  reset_logs
+  set +e
+  err="$(ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --unknown-flag -- --settings='{}' 2>&1 >/dev/null)"
+  rc=$?
+  set -e
+  assert_status 1 "$rc"
+  grep -Fq 'unparseable-args' <<< "$err"
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  reset_logs
+  expect_rc 1 env ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --model
+  [ ! -s "$HERDR_TEST_STARTS" ]
+
+  # A boolean flag followed by `--` really terminates flags, so launch succeeds.
+  reset_logs
+  ANTIGRAVITY_SETTINGS_FILE="$settings" HERDR_TEST_PANE_CWD="$dir" \
+    "$AGY_LAUNCHER" wG:p2 agy-1 --trust-workspace -- --sandbox -- --settings='{}' 2>/dev/null
+  grep -Fq -- '--settings' "$HERDR_TEST_STARTS"
 
   # Dangling or duplicate --settings is rejected before launch.
   reset_logs
@@ -4286,6 +4452,50 @@ MOCK
   assert_equal "$wt_root" "$(jq -r '.trustedWorkspaces[0]' <<< "$(sed -n '2p' "$log")")"
   assert_equal '--' "$(sed -n '3p' "$log")"
   assert_equal '--settings' "$(sed -n '4p' "$log")"
+
+  # A value-taking flag consuming `--` must not hide a following --settings, and
+  # unknown/incomplete flags fall through without injecting --settings.
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$wt_root"
+    agy --model -- --settings='{}'
+  )
+  assert_file_eq $'--model\n--\n--settings={}' "$log"
+
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$wt_root"
+    agy --unknown-flag -- --settings='{}'
+  )
+  assert_file_eq $'--unknown-flag\n--\n--settings={}' "$log"
+
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$wt_root"
+    agy --model
+  )
+  assert_file_eq '--model' "$log"
+
+  # A symlink to a directory ending in LF must not be truncated into an allowed dir.
+  local lf_sibling="$ws_root/lf-dir"
+  local lf_target="${lf_sibling}"$'\n'
+  local lf_link="$ws_root/lf-link"
+  mkdir -p "$lf_sibling" "$lf_target"
+  ln -s "$lf_target" "$lf_link"
+  (
+    export PATH="$fake_bin:$PATH" AGY_WRAPPER_LOG="$log"
+    # shellcheck disable=SC1090
+    source "$wrapper_file"
+    cd "$lf_link"
+    agy --sandbox
+  )
+  assert_file_eq '--sandbox' "$log"
 }
 
 agy_trust_document_contract() {
