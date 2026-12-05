@@ -25,11 +25,12 @@ are referenced.
 - If `file:` is blocked, serve the output directory and open the local URL:
 
   ```bash
-  python3 -m http.server 8765 --directory <output-dir>
+  python3 -m http.server 8765 --bind 127.0.0.1 --directory <output-dir>
   ```
 
-  Open `http://127.0.0.1:8765/`, then stop the server when finished. Choose another
-  port if it is busy.
+  Open `http://127.0.0.1:8765/<built-file>.html`, not the directory root. Replace
+  `<built-file>` with the slide skill's output file, for example `slides.html`.
+  Then stop the server when finished. Choose another port if it is busy.
 - Use one browser session per verification. Close it from the same working
   directory, including after a failure. Do not run global recovery commands.
 - If the deck claims to be a single self-contained file, test it without network

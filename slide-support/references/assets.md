@@ -57,9 +57,13 @@ Author the SVG directly. Do not send icons through image generation.
   `<title>` that names the meaning.
 - Do not include external references, scripts, embedded raster images, or fixed
   colors that bypass the palette.
-- For single-file HTML, prefer inline SVG or a data URI when the slide skill's
-  builder does not embed external image files. Otherwise save under
-  `<deck-dir>/assets/icons/` and use the renderer's supported reference method.
+- When an icon inherits the deck's color through `currentColor`, inline the SVG.
+  A `data:` URI or `<img>` reference renders as a separate document and does not
+  inherit `currentColor`; use it only for a self-contained SVG whose colors are
+  already set from the brief.
+- For single-file HTML, inline the SVG when the slide skill's builder does not
+  embed external image files. Otherwise save under `<deck-dir>/assets/icons/`
+  and use the renderer's supported reference method. Confirm the rendered color.
 - Check the icon at small and large sizes, aligned with text, and against the
   surface color. A stroke that disappears at 16px is not usable.
 

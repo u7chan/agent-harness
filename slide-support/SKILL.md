@@ -91,7 +91,8 @@ not need a new brief or research note; do not create artifacts for their own sak
   existing asset exists. Follow the harness's image-generation skill or tool
   rules; do not duplicate its auth, retry, or save-path rules here.
 - Author SVG icons directly in code. Do not use image generation for icons,
-  diagrams, or simple shapes.
+  diagrams, or simple shapes. Inline icons that inherit the deck's color; a
+  `data:` URI or image reference does not inherit `currentColor`.
 - Save runtime assets under `<deck-dir>/assets/` and record provenance, license,
   prompts, and dimensions in `<deck-dir>/assets/manifest.md`.
 - Do not overwrite an existing asset unless the user asked for replacement. Do not
@@ -115,9 +116,9 @@ not need a new brief or research note; do not create artifacts for their own sak
 - Use the [Playwright skill](../playwright/SKILL.md) when available; otherwise use
   an already installed CLI or MCP browser tool. Do not install dependencies or
   change global settings.
-- If `file:` URLs are blocked, serve the output directory with
-  `python3 -m http.server` and open the local URL. Stop the server and close the
-  browser session when done.
+- If `file:` URLs are blocked, serve the output directory on loopback with
+  `python3 -m http.server --bind 127.0.0.1`, open the built HTML path, then stop
+  the server and close the browser session.
 - Run the checklist, capture evidence outside the repository, and report pass,
   fail, or not applicable for each group.
 - Fix only the defects allowed by the verification procedure. Edit source, not
