@@ -492,6 +492,30 @@
       }
 
       /**
+       * The level a model change keeps. The chosen level survives when the new
+       * model lists it; otherwise the nearest listed level in the shared order
+       * is used, so switching models does not silently drop the level the user
+       * set before saving. An unknown model (no levels) keeps the stored level.
+       */
+      function nearestThinkingLevel(levels, current, order) {
+        if (levels.length === 0 || levels.includes(current)) return current;
+        const currentRank = order.indexOf(current);
+        if (currentRank < 0) return levels[0];
+        let best = levels[0];
+        let bestDistance = Infinity;
+        for (const level of levels) {
+          const levelRank = order.indexOf(level);
+          if (levelRank < 0) continue;
+          const distance = Math.abs(levelRank - currentRank);
+          if (distance < bestDistance) {
+            best = level;
+            bestDistance = distance;
+          }
+        }
+        return best;
+      }
+
+      /**
        * Fill a Claude vocabulary select. An empty choice keeps a role the user
        * has not finished visible as incomplete instead of picking a level, and
        * a stored value outside the vocabulary stays selectable so a save that
@@ -619,8 +643,15 @@
           const [provider, model] = modelSelect.value.split("\u0000");
           return { provider, model };
         };
+        // Keep the chosen level across a model change when the new model
+        // supports it, so one save persists the model and the level together.
         modelSelect.addEventListener("change", () => {
-          fillThinking(thinkingSelect, levelsFor(index.get(modelSelect.value)), "");
+          const levels = levelsFor(index.get(modelSelect.value));
+          fillThinking(
+            thinkingSelect,
+            levels,
+            nearestThinkingLevel(levels, thinkingSelect.value, vocabularies().pi.thinking),
+          );
           syncTitle();
           emit();
         });
