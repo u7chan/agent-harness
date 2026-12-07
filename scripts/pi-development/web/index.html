@@ -452,6 +452,19 @@
         }
         const optional = {};
         for (const role of OPTIONAL_ROLES) optional[role] = Boolean(roles[role]);
+        // The level chosen for each model, kept with the draft so a redraw
+        // (another profile's save, a catalog refresh) does not drop it. The
+        // saved model is remembered separately so it stays selectable even
+        // when it is not in the master.
+        const levels = {};
+        const saved = {};
+        for (const [role, spec] of Object.entries(roles)) {
+          if (roleHarness(spec) === "pi" && spec.provider && spec.model) {
+            const key = `${spec.provider}\u0000${spec.model}`;
+            levels[role] = new Map([[key, spec.thinking]]);
+            saved[role] = key;
+          }
+        }
         const draft = {
           name: profile.name,
           hash: profile.hash,
@@ -460,6 +473,8 @@
           prFixShared: profile.pr_fix_shared_with_impl === true,
           optional,
           roles,
+          levels,
+          saved,
           justSaved: false,
         };
         // The file as loaded, in the shape a save sends: edits are measured against it.
@@ -492,6 +507,30 @@
       }
 
       /**
+       * The level a model change keeps. The chosen level survives when the new
+       * model lists it; otherwise the nearest listed level in the shared order
+       * is used, so switching models does not silently drop the level the user
+       * set before saving. An unknown model (no levels) keeps the stored level.
+       */
+      function nearestThinkingLevel(levels, current, order) {
+        if (levels.length === 0 || levels.includes(current)) return current;
+        const currentRank = order.indexOf(current);
+        if (currentRank < 0) return levels[0];
+        let best = levels[0];
+        let bestDistance = Infinity;
+        for (const level of levels) {
+          const levelRank = order.indexOf(level);
+          if (levelRank < 0) continue;
+          const distance = Math.abs(levelRank - currentRank);
+          if (distance < bestDistance) {
+            best = level;
+            bestDistance = distance;
+          }
+        }
+        return best;
+      }
+
+      /**
        * Fill a Claude vocabulary select. An empty choice keeps a role the user
        * has not finished visible as incomplete instead of picking a level, and
        * a stored value outside the vocabulary stays selectable so a save that
@@ -515,7 +554,7 @@
       }
 
       /** Pi fields: a catalog select when the master is usable, free text otherwise. */
-      function piFields(role, index, spec, emit) {
+      function piFields(role, index, spec, emit, levelsByModel, savedKey) {
         const harness = "pi";
         if (index.size === 0) {
           const providerInput = el("input", { type: "text", value: spec.provider || "" });
@@ -572,8 +611,31 @@
           modelSelect.append(group);
         }
 
+        // One option per model the master does not list, so the saved model
+        // and the currently selected model can both stay selectable. A saved
+        // model outside the master would otherwise vanish on a redraw and its
+        // remembered level could not be restored.
+        const preserved = new Map();
+        const preserveModel = (key) => {
+          let option = preserved.get(key);
+          if (!option) {
+            option = el("option");
+            preserved.set(key, option);
+            modelSelect.prepend(option);
+          }
+          option.value = key;
+          option.textContent = `${key.split("\u0000").join("/")}（マスタ外）`;
+          return option;
+        };
+        if (savedKey && !index.has(savedKey)) preserveModel(savedKey);
+
         const thinkingSelect = el("select");
         thinkingSelect.setAttribute("aria-label", `${role} thinking`);
+
+        // The level chosen for each model while the draft is open. A model
+        // switch remembers the level it leaves, so switching back restores
+        // that level instead of keeping one clamped for another model.
+        let modelKey = "";
 
         // A long model ID can be cut off by the column; the tooltip shows it whole.
         const syncTitle = () => {
@@ -595,21 +657,17 @@
             }
             modelSelect.value = "";
             fillThinking(thinkingSelect, [], thinking);
+            modelKey = "";
             syncTitle();
             return;
           }
           if (!index.has(key)) {
-            let preserved = modelSelect.querySelector('option[data-preserved="1"]');
-            if (!preserved) {
-              preserved = el("option");
-              preserved.dataset.preserved = "1";
-              modelSelect.prepend(preserved);
-            }
-            preserved.value = key;
-            preserved.textContent = `${key.split("\u0000").join("/")}（マスタ外）`;
+            preserveModel(key);
           }
           modelSelect.value = key;
           fillThinking(thinkingSelect, levelsFor(index.get(key)), thinking);
+          levelsByModel.set(key, thinkingSelect.value);
+          modelKey = key;
           syncTitle();
         };
 
@@ -619,8 +677,29 @@
           const [provider, model] = modelSelect.value.split("\u0000");
           return { provider, model };
         };
+        /**
+         * The level to show after a model change. A level chosen for the target
+         * model earlier in this edit session wins when the target still lists
+         * it (or lists nothing, as a model outside the master does), so
+         * switching back restores what that model had instead of keeping a
+         * level clamped for the model in between.
+         */
+        const levelForModel = (key, levels, current) => {
+          const remembered = levelsByModel.get(key);
+          if (remembered !== undefined && (levels.length === 0 || levels.includes(remembered))) {
+            return remembered;
+          }
+          return nearestThinkingLevel(levels, current, vocabularies().pi.thinking);
+        };
+
+        // Keep the chosen level across a model change when the new model
+        // supports it, so one save persists the model and the level together.
         modelSelect.addEventListener("change", () => {
-          fillThinking(thinkingSelect, levelsFor(index.get(modelSelect.value)), "");
+          const nextKey = modelSelect.value;
+          if (modelKey !== "") levelsByModel.set(modelKey, thinkingSelect.value);
+          const levels = levelsFor(index.get(nextKey));
+          fillThinking(thinkingSelect, levels, levelForModel(nextKey, levels, thinkingSelect.value));
+          modelKey = nextKey;
           syncTitle();
           emit();
         });
@@ -730,7 +809,10 @@
 
         function build(harness, spec) {
           for (const node of widget?.nodes || []) node.remove();
-          widget = harness === "claude" ? claudeFields(role, spec, emit) : piFields(role, index, spec, emit);
+          widget =
+            harness === "claude"
+              ? claudeFields(role, spec, emit)
+              : piFields(role, index, spec, emit, (draft.levels[role] ||= new Map()), draft.saved[role] || "");
           controls.append(...widget.nodes);
           widget.setDisabled(disabled);
         }
