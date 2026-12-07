@@ -4,7 +4,7 @@
 # document.
 #
 # UI evidence belongs in the PR body as an uploaded attachment, and its files
-# live in a temporary directory such as PW_ARTIFACT_DIR: _docs/pr-evidence.md
+# live in a temporary directory such as PW_ARTIFACT_DIR: pr-evidence/SKILL.md
 # forbids committing them.  A committed screenshot is picked up by the next
 # `git add -A`, and from then on it describes a UI that keeps changing, so it
 # has to be re-shot on every UI diff or removed.
@@ -103,7 +103,7 @@ if [ -n "$orphans" ]; then
 fi
 
 if [ "$status" -ne 0 ]; then
-  printf 'UI evidence is attached to the PR body, not committed; keep its files in a temporary directory such as PW_ARTIFACT_DIR and see _docs/pr-evidence.md. A documentation image belongs in %s/ and keeps a Markdown link to it from outside that directory.\n' "$ASSET_DIR" >&2
+  printf 'UI evidence is attached to the PR body, not committed; keep its files in a temporary directory such as PW_ARTIFACT_DIR and see pr-evidence/SKILL.md. A documentation image belongs in %s/ and keeps a Markdown link to it from outside that directory.\n' "$ASSET_DIR" >&2
   exit 1
 fi
 

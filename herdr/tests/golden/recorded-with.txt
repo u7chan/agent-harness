@@ -1,2 +1,0 @@
-herdr 0.9.5
-agent: pi

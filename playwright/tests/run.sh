@@ -404,13 +404,5 @@ expect_session_error "18j empty session name" '' open
 expect_session_error "18k flag instead of a session name" --raw eval
 expect_session_error "18l recover cannot be scoped to one session" evidence recover
 
-# --- 19. mark.sh suite ----------------------------------------------------
-printf '\n--- scripts/mark.sh ---\n'
-if bash "$SCRIPT_DIR/mark.sh"; then
-  ok "19 mark.sh suite"
-else
-  ng "19 mark.sh suite" "see the failures above"
-fi
-
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

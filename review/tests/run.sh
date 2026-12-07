@@ -10,7 +10,6 @@ REVIEW_LENSES="$SCRIPT_DIR/../references/review-lenses.md"
 RECHECK_REFERENCE="$SCRIPT_DIR/../references/recheck.md"
 POSTING_REFERENCE="$SCRIPT_DIR/../references/posting-api.md"
 OUTPUT_TEMPLATES="$SCRIPT_DIR/../references/output-templates.md"
-WORKFLOW_SKILL="$SCRIPT_DIR/../../herdr-issue-pr-workflow/SKILL.md"
 RECHECK_STATE_TEST="$SCRIPT_DIR/recheck-state-tests.sh"
 REPLY_SMOKE="$SCRIPT_DIR/reply-invocation-smoke.sh"
 TEST_TMP="$(mktemp -d /tmp/review-validator-XXXXXX)"
@@ -48,18 +47,6 @@ expect_doc_contains() {
 
   if ! grep -Fq -- "$text" "$file"; then
     echo "FAIL: $name is missing from $file" >&2
-    exit 1
-  fi
-  pass_count=$((pass_count + 1))
-}
-
-expect_doc_absent() {
-  local name="$1"
-  local file="$2"
-  local text="$3"
-
-  if grep -Fq -- "$text" "$file"; then
-    echo "FAIL: $name is still present in $file" >&2
     exit 1
   fi
   pass_count=$((pass_count + 1))
@@ -243,8 +230,6 @@ expect_doc_contains recheck-verified-outcomes "$RECHECK_REFERENCE" 'already_appl
 expect_doc_order recheck-order "$RECHECK_REFERENCE" '### 3. 検証済み LGTM' '## 明示指示による Resolve'
 expect_doc_contains workflow-resolve-section "$RECHECK_REFERENCE" '## ワークフロー経由の自動 Resolve'
 expect_doc_contains skill-auto-resolve "$REVIEW_SKILL" '明示指示'
-expect_doc_absent workflow-optional-recheck "$WORKFLOW_SKILL" 'If the agent also rechecks prior findings'
-expect_doc_absent workflow-old-confirmation "$WORKFLOW_SKILL" 'requires user confirmation before resolving them'
 
 # --- 安全方針の存在確認(キーワード) ---
 # 安全方針の概念トークンが存在することだけを要求する。一般説明文の完全な文言は固定しない。
@@ -299,7 +284,6 @@ expect_doc_keywords criteria-preserves-zero-findings "$REVIEW_CRITERIA" '指摘�
 expect_doc_keywords lens-not-checklist "$REVIEW_LENSES" 'チェックリスト' '指摘'
 expect_doc_keywords lens-no-finding-per-lens "$REVIEW_LENSES" '1 件ずつ' '観点'
 expect_doc_keywords skill-no-approve "$REVIEW_SKILL" 'マージ' 'クローズ' '`APPROVE`'
-expect_doc_keywords workflow-requires-recheck "$WORKFLOW_SKILL" '以前の未解決指摘をすべて再チェック' '最新 head をレビュー'
 expect_doc_keywords posting-order "$POSTING_REFERENCE" '再チェック返信' '最新 head のレビュー' 'LGTM' '順序'
 expect_doc_keywords posting-verifies-lgtm-head "$POSTING_REFERENCE" '明示指示'
 
@@ -311,15 +295,11 @@ expect_doc_keywords reply-example-validator-difference "$POSTING_REFERENCE" '通
 expect_doc_keywords reply-example-status "$POSTING_REFERENCE" '成功判定は `status`' '`unknown_outcome`' '成功として扱わない'
 expect_doc_keywords skill-post-write-verification "$REVIEW_SKILL" 'ID・URL・本文' '`review-comments.reply`' 'PR 所属' '`in_reply_to_id`'
 expect_doc_keywords skill-unknown-outcome "$REVIEW_SKILL" '`unknown_outcome`' '成功として扱わず' '同じ実行内で自動的に再投稿しない'
-expect_doc_keywords workflow-resolve-explicit-manual "$WORKFLOW_SKILL" 'ワークフロー外では Resolve に明示指示が必要'
-expect_doc_keywords workflow-resolve-scoped-auto "$WORKFLOW_SKILL" 'auto-resolve' 'Resolved'
-expect_doc_keywords workflow-resolve-reply-first "$WORKFLOW_SKILL" '各 Resolve は、再チェック手順が求める返信確認' 'review-threads.resolve'
 
 # --- 参照構造 ---
 # Resolve 規則の全文は recheck.md にのみあり、他の文書は参照する。
 expect_doc_keywords policy-canonical-reference "$RECHECK_REFERENCE" 'このファイル 1 か所だけを修正する'
 expect_doc_keywords policy-skill-reference "$REVIEW_SKILL" 'recheck.md'
 expect_doc_keywords policy-posting-reference "$POSTING_REFERENCE" 'recheck.md'
-expect_doc_keywords policy-workflow-reference "$WORKFLOW_SKILL" 'references/recheck.md'
 
 echo "PASS: $pass_count review payload and recheck contract cases"
