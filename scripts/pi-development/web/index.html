@@ -452,6 +452,14 @@
         }
         const optional = {};
         for (const role of OPTIONAL_ROLES) optional[role] = Boolean(roles[role]);
+        // The level chosen for each model, kept with the draft so a redraw
+        // (another profile's save, a catalog refresh) does not drop it.
+        const levels = {};
+        for (const [role, spec] of Object.entries(roles)) {
+          if (roleHarness(spec) === "pi" && spec.provider && spec.model) {
+            levels[role] = new Map([[`${spec.provider}\u0000${spec.model}`, spec.thinking]]);
+          }
+        }
         const draft = {
           name: profile.name,
           hash: profile.hash,
@@ -460,6 +468,7 @@
           prFixShared: profile.pr_fix_shared_with_impl === true,
           optional,
           roles,
+          levels,
           justSaved: false,
         };
         // The file as loaded, in the shape a save sends: edits are measured against it.
@@ -539,7 +548,7 @@
       }
 
       /** Pi fields: a catalog select when the master is usable, free text otherwise. */
-      function piFields(role, index, spec, emit) {
+      function piFields(role, index, spec, emit, levelsByModel) {
         const harness = "pi";
         if (index.size === 0) {
           const providerInput = el("input", { type: "text", value: spec.provider || "" });
@@ -599,10 +608,9 @@
         const thinkingSelect = el("select");
         thinkingSelect.setAttribute("aria-label", `${role} thinking`);
 
-        // The level chosen for each model while the page is open. A model
+        // The level chosen for each model while the draft is open. A model
         // switch remembers the level it leaves, so switching back restores
         // that level instead of keeping one clamped for another model.
-        const levelsByModel = new Map();
         let modelKey = "";
 
         // A long model ID can be cut off by the column; the tooltip shows it whole.
@@ -641,6 +649,7 @@
           }
           modelSelect.value = key;
           fillThinking(thinkingSelect, levelsFor(index.get(key)), thinking);
+          levelsByModel.set(key, thinkingSelect.value);
           modelKey = key;
           syncTitle();
         };
@@ -783,7 +792,10 @@
 
         function build(harness, spec) {
           for (const node of widget?.nodes || []) node.remove();
-          widget = harness === "claude" ? claudeFields(role, spec, emit) : piFields(role, index, spec, emit);
+          widget =
+            harness === "claude"
+              ? claudeFields(role, spec, emit)
+              : piFields(role, index, spec, emit, (draft.levels[role] ||= new Map()));
           controls.append(...widget.nodes);
           widget.setDisabled(disabled);
         }

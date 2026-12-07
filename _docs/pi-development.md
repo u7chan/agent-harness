@@ -286,9 +286,10 @@ harness and the Claude permission mode, so the equality `write` checks holds.
 
 Changing a Pi role's model keeps the chosen thinking level when the new model
 lists it, and otherwise selects the nearest listed level. The level chosen for
-each model is remembered while the page is open, so switching back to a model —
+each model is kept with the profile's draft, so switching back to a model —
 including the saved model when it is outside the master — restores the level
-chosen there. A model and a level changed in the same pass therefore save
+chosen there, and a redraw (another profile's save, a catalog refresh) does not
+drop that memory. A model and a level changed in the same pass therefore save
 together in one `write`, and a model in between cannot overwrite the saved
 model's level.
 
