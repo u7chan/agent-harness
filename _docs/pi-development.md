@@ -285,9 +285,12 @@ reloads as one profile. A shared `pr-fix` copies the whole role, including the
 harness and the Claude permission mode, so the equality `write` checks holds.
 
 Changing a Pi role's model keeps the chosen thinking level when the new model
-lists it, and otherwise selects the nearest listed level. A model and a level
-changed in the same pass therefore save together in one `write` instead of the
-level falling back to the first entry whenever the model changes.
+lists it, and otherwise selects the nearest listed level. The level chosen for
+each model is remembered while the page is open, so switching back to a model —
+including the saved model when it is outside the master — restores the level
+chosen there. A model and a level changed in the same pass therefore save
+together in one `write`, and a model in between cannot overwrite the saved
+model's level.
 
 `ui-tester` is Pi-only in the workflow, so a save that selects Claude for it is
 refused with 400 (`roles.ui-tester must use pi`). The editor keeps the harness
