@@ -17,8 +17,8 @@ A skill may consist only of instructions or include a small, purpose-built harne
 
 Each top-level skill directory contains a `SKILL.md` file that describes when and how to use that skill.
 
-UI evidence follows [PR body evidence](_docs/pr-evidence.md):
-the evidence belongs in the PR body, not in PR comments.
+[pr-evidence](pr-evidence/SKILL.md) attaches marked screenshots to a PR body
+when asked; the evidence belongs in the PR body, not in PR comments.
 
 Long Issue and PR bodies can carry a human review brief defined by
 [human review brief](_docs/human-brief.md): a marked summary with a GIF or MP4
@@ -34,13 +34,13 @@ Commands used by the harnesses and by this repository's documented procedures:
 
 | Command | Used for | Required by |
 | --- | --- | --- |
-| GNU Bash | running every harness script (`#!/usr/bin/env bash` with `set -euo pipefail`); the gh attachment path handles Bash 3.2 empty arrays without requiring Bash 5; developer checks may need newer Bash | every scripted harness (gh, playwright, review) |
+| GNU Bash | running every harness script (`#!/usr/bin/env bash` with `set -euo pipefail`); the gh attachment path handles Bash 3.2 empty arrays without requiring Bash 5; developer checks may need newer Bash | every scripted harness (gh, playwright, pr-evidence, review) |
 | git | fetching, gating, exporting, and switching the served revision; the merge checks | the distribution command in `scripts/skill-distribution/` and the procedures in `_docs/skill-distribution.md` |
-| jq | JSON parsing and validation | the gh, playwright, and review harness scripts, the skill manifest check, and the distribution command |
+| jq | JSON parsing and validation | the gh, pr-evidence, and review harness scripts, the skill manifest check, and the distribution command |
 | gh CLI | GitHub API access (`gh api`, `gh auth status`) | the gh skill dispatcher; version 2.99.0 or later for attachments |
 | pi | removing a legacy package registration (`pi remove`, `pi list`) | the steps in [_docs/skill-distribution.md](_docs/skill-distribution.md); the distribution command never calls it |
 | python3 | the review skill's recheck harness (`review/scripts/recheck-state.sh`) | the review skill |
-| playwright-cli | browser automation for the playwright skill through its `scripts/pw.sh` wrapper (installed separately, e.g. `npm install -g @playwright/cli`; `PW_BIN` can point at an equivalent binary such as `npx @playwright/cli`) | the playwright skill |
+| playwright-cli | browser automation for the playwright skill through its `scripts/pw.sh` wrapper (installed separately, e.g. `npm install -g @playwright/cli`; `PW_BIN` can point at an equivalent binary such as `npx @playwright/cli`) | the playwright and pr-evidence skills |
 | GNU coreutils and text tools (`stat -c%s`, `sort -V`, `mktemp -p`, GNU `grep -P`, `sed`, `head`, `cat`, `sleep`, `unlink`, `ln`, ...) | shared plumbing across scripts; GNU tools must be available under the unprefixed command names within the harness process; the distribution command creates and removes the per-skill links with `ln -s` and `unlink`, and the Uninstall block below removes them with `unlink` | every scripted harness |
 
 `curl` is not a dependency: no script in this repository invokes it. The gh dispatcher talks to the GitHub API through the gh CLI, and the only `curl` occurrence in harness code is a retry-classification pattern in `gh/scripts/common/http.sh` that matches gh CLI error text.

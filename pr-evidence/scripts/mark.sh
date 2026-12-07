@@ -7,7 +7,7 @@
 #   mark.sh clear                     remove every mark and shot helper
 #
 # <target> is a snapshot ref (e123) or a unique CSS selector. Every call goes
-# through pw.sh next to this script, so the session, the browser, the private
+# through the playwright skill's pw.sh, so the session, the browser, the private
 # artifact directory, and the umask stay the same as for `pw.sh open`.
 #
 # Environment:
@@ -19,7 +19,7 @@ umask 077
 
 SELF="${BASH_SOURCE[0]}"
 SCRIPT_DIR="$(cd -P -- "$(dirname -- "$SELF")" >/dev/null 2>&1 && pwd)"
-PW="$SCRIPT_DIR/pw.sh"
+PW="$SCRIPT_DIR/../../playwright/scripts/pw.sh"
 MARGIN="${MARK_MARGIN:-120}"
 BEFORE_COLOR="#d6262b"
 AFTER_COLOR="#1a8a3a"
@@ -369,7 +369,7 @@ case "${1:-}" in
       *.png) ;;
       *) bad "the output must be a .png file" ;;
     esac
-    [ -f "$PW" ] || die "pw.sh is missing next to mark.sh: $PW"
+    [ -f "$PW" ] || die "the playwright skill's pw.sh is missing: $PW"
     mkdir -p "$(dirname "$out")"
 
     rect="$(eval_json "$(render "$SHOT_JS" "MARGIN=$margin" "TOKEN=$(label_json "$TOKEN")")")"

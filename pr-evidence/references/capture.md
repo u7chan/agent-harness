@@ -1,13 +1,13 @@
-# PR evidence screenshots
+# Marked screenshots
 
 How to capture a still screenshot with the changed area marked, so a reviewer
-can see what was wrong before and what changed after. The script lives next to
-`pw.sh`: [scripts/mark.sh](../scripts/mark.sh).
+can see what was wrong before and what changed after. The script is
+[scripts/mark.sh](../scripts/mark.sh); it drives the browser through the
+playwright skill's `pw.sh`.
 
-This reference owns the mechanics only: marks, geometry, capture, and the
-check to run before publishing. Which evidence to capture, how many images,
-where to keep artifacts, attachment limits, and how to post belong to the
-workflow documents that use this reference.
+This reference owns the mechanics: marks, geometry, capture, and the check to
+run before publishing. What to capture and how to post it are in
+[SKILL.md](../SKILL.md).
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ mark.sh --session <name> clear
 
 ## Capture flow
 
-Use the absolute paths to the skill's scripts, and run each command separately.
+Use the absolute paths to the scripts, and run each command separately.
 Replace `<evidence-dir>` with a private temporary directory outside the repository.
 
 ```bash
@@ -100,8 +100,7 @@ intended component, the label is readable, and nothing sensitive is visible.
 ## When a mark cannot be placed
 
 Do not drop the evidence. Take an unmarked screenshot with `pw.sh screenshot`,
-record why the mark was impossible, and let the workflow report the fallback in
-its evidence format.
+say why in the PR body.
 
 ## What not to capture
 

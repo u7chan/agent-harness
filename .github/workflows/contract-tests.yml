@@ -1,7 +1,7 @@
 name: contract-tests
 
 # Runs the gh dispatcher contract suite, the action catalog consistency
-# check, the review payload and recheck tests, the playwright skill mock tests,
+# check, the review payload and recheck tests, the playwright and pr-evidence mock tests,
 # the repository's own skill manifest check and the distribution tests, the
 # markdown link and anchor check over every skill's SKILL.md and references, and
 # the media artifact check that keeps UI evidence out of the repository, on every
@@ -44,6 +44,9 @@ jobs:
 
       - name: Run playwright skill mock tests
         run: playwright/tests/run.sh
+
+      - name: Run pr-evidence mark script tests
+        run: pr-evidence/tests/run.sh
 
       # The suite fixtures prove the checks themselves; this step runs the
       # manifest check against the repository, so a nested SKILL.md, an
