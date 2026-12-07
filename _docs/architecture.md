@@ -62,21 +62,6 @@ Checks that span every skill live at the repository root under `scripts/` rather
 
 `scripts/check-media-artifacts.sh` guards the same boundary from the other side. UI evidence belongs in the PR body ([pr-evidence.md](pr-evidence.md)), so a screenshot or recording outside `_docs/assets/` is a failure rather than an asset, and an asset under `_docs/assets/` that no document links to is a leftover. A name that only appears in prose is not a link, and the asset directory cannot vouch for itself. `.gitignore` covers the same extensions for the ordinary `git add -A`; the check covers a forced add, a file written by a script, and an extension in upper case.
 
-Small deterministic helpers used by multiple skills also live outside skill
-directories: `scripts/pi-development/` owns development profile I/O, the role
-specification grammar shared by both harnesses, Pi's exact catalog validation,
-Claude's shape and enumeration validation, and the local profile editor with
-its model master, and ships their tests. Its user-owned settings contract is
-in [pi-development.md](pi-development.md). Removing a consumer must not remove
-these helpers; this is shared tooling, not a workflow runtime or another skill.
-The two workflow skills are instruction-only and named for what they coordinate
-rather than for one harness: [herdr-issue-pr-workflow](../herdr-issue-pr-workflow/SKILL.md)
-owns the Issue-to-PR team workflow and
-[herdr-pr-review-workflow](../herdr-pr-review-workflow/SKILL.md) owns the PR
-review workflow; their harness selection is profile data, not a skill name. The
-`pi-development` asset name is not a harness name either; [the profiles
-document](pi-development.md#name) records what it names and why it stays.
-
 `scripts/skill-distribution/` owns the harness-neutral distribution command,
 and `scripts/check-skill-manifest.sh` validates the neutral skill manifest, the
 derived pi mirror, and the one-level skill layout. Their contract and the
@@ -94,15 +79,6 @@ tests for both live in `scripts/tests/` and run without a harness or network.
 Never point a pin at a floating tag such as `@v4`: the tag can be moved to another commit under the same name, which is the reason for the pin. Pins are updated, not edited, through the Dependabot `github-actions` pull request that runs weekly; it moves the SHA and the comment together. Adding an action means adding a pinned `uses:` and letting Dependabot take over from there.
 
 This policy covers `uses:` references only. Runner images (`runs-on`), container images, and tools installed inside a `run:` step are out of scope, and a reusable workflow caller would keep its own pinned ref. There are none of the latter in this repository today.
-
-## Tests outside CI
-
-CI is hermetic: a fake `herdr`, no network, no credentials, and no dependence on how long the machine takes. A fake written from the same understanding as the script can only show that the two agree, so two checks that CI cannot run exist next to the suite. Neither is a required check, and `contract-tests` never calls them.
-
-- `herdr/tests/smoke.sh --spec <spec>` runs one lap against a real Herdr: it starts an isolated named session with a throwaway workspace and a parent and a child pane, launches a real agent in each with `start-agent.sh`, then delegates, collects and returns a result with `parent-delegate-async.sh`, `parent-collect-result.sh` and `child-return-result.sh`. It spends a few real model turns, so run it by hand or from a nightly job, and after a change to how the scripts call or read the `herdr` CLI. It records every command with its output and exit status and keeps that transcript when a check fails; its header documents the options.
-- `herdr/tests/run.sh --realtime` runs the few checks whose subject is the wall clock itself. Everything else about deadlines is checked on a virtual clock (`vclock_new` in `run.sh`), and a process is waited for by its state rather than for a fixed time, so the hermetic run does not flake on a slow machine.
-
-The fake `herdr` in `run.sh` is written from the same understanding as the scripts, so it is held against recorded real output instead: `herdr/tests/golden/` keeps what a real Herdr sent, `run.sh` fails when the fake invents a field or names a response differently, and also when a script reads a field the recorded output lacks. The files are committed and the check is hermetic, so CI runs it; `smoke.sh --record` re-records them (see `herdr/tests/golden/README.md`). The first recording found a defect the fake had hidden: a real server reports an error as JSON on stderr, which the collector did not read.
 
 ## Design constraints
 

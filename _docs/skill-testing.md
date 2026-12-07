@@ -39,7 +39,7 @@ pi --provider opencode-go --model deepseek-v4-flash --thinking max \
 - 実測(2026-09-02): インストール済み gh スキル(git:...@da12c84)が優先され、明示パスは
   `✗ <checkout>/gh/SKILL.md (skipped)` となった(ロードされない)
 - 回避案(未実測・docs より): `--no-skills` で discovery を無効化すると `--skill` のみ additive に
-  ロードされる。ただし**全スキル無効化**なので herdr 等他スキルも消える。要実測
+  ロードされる。ただし**全スキル無効化**なので他のスキルも消える。要実測
 
 ### 方法2: 絶対パス直読み(実践済み・推奨)
 
@@ -60,10 +60,6 @@ pi --provider opencode-go --model deepseek-v4-flash --thinking max \
 - <checkout>/gh/actions.json
 - <checkout>/gh/scripts/gh.sh(引数: <アクション名> <入力JSONファイル>)
 ```
-
-   ワークフロースキルを検証する場合は、改名後のディレクトリ名(`herdr-issue-pr-workflow`、
-   `herdr-pr-review-workflow`)で絶対パスを渡す。ロールアウト前のセッションは起動時の一覧に
-   旧名を保持しているため、一覧に表示される名前と読み取りパスが一致しないことを前提にする。
 
 4. 検証の完了条件に「対象版の確認(証跡)」を含める(下記)。実際に読むパスと revision を
    確認せずに検証完了としない
