@@ -286,12 +286,11 @@ harness and the Claude permission mode, so the equality `write` checks holds.
 
 Changing a Pi role's model keeps the chosen thinking level when the new model
 lists it, and otherwise selects the nearest listed level. The level chosen for
-each model is kept with the profile's draft, so switching back to a model —
-including the saved model when it is outside the master — restores the level
-chosen there, and a redraw (another profile's save, a catalog refresh) does not
-drop that memory. A model and a level changed in the same pass therefore save
-together in one `write`, and a model in between cannot overwrite the saved
-model's level.
+each model is kept with the profile's draft, and a saved model outside the
+master stays in the model list, so switching back — including after a redraw
+such as another profile's save or a catalog refresh — restores the level chosen
+there. A model and a level changed in the same pass therefore save together in
+one `write`, and a model in between cannot overwrite the saved model's level.
 
 `ui-tester` is Pi-only in the workflow, so a save that selects Claude for it is
 refused with 400 (`roles.ui-tester must use pi`). The editor keeps the harness

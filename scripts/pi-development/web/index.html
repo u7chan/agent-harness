@@ -453,11 +453,16 @@
         const optional = {};
         for (const role of OPTIONAL_ROLES) optional[role] = Boolean(roles[role]);
         // The level chosen for each model, kept with the draft so a redraw
-        // (another profile's save, a catalog refresh) does not drop it.
+        // (another profile's save, a catalog refresh) does not drop it. The
+        // saved model is remembered separately so it stays selectable even
+        // when it is not in the master.
         const levels = {};
+        const saved = {};
         for (const [role, spec] of Object.entries(roles)) {
           if (roleHarness(spec) === "pi" && spec.provider && spec.model) {
-            levels[role] = new Map([[`${spec.provider}\u0000${spec.model}`, spec.thinking]]);
+            const key = `${spec.provider}\u0000${spec.model}`;
+            levels[role] = new Map([[key, spec.thinking]]);
+            saved[role] = key;
           }
         }
         const draft = {
@@ -469,6 +474,7 @@
           optional,
           roles,
           levels,
+          saved,
           justSaved: false,
         };
         // The file as loaded, in the shape a save sends: edits are measured against it.
@@ -548,7 +554,7 @@
       }
 
       /** Pi fields: a catalog select when the master is usable, free text otherwise. */
-      function piFields(role, index, spec, emit, levelsByModel) {
+      function piFields(role, index, spec, emit, levelsByModel, savedKey) {
         const harness = "pi";
         if (index.size === 0) {
           const providerInput = el("input", { type: "text", value: spec.provider || "" });
@@ -605,6 +611,24 @@
           modelSelect.append(group);
         }
 
+        // One option per model the master does not list, so the saved model
+        // and the currently selected model can both stay selectable. A saved
+        // model outside the master would otherwise vanish on a redraw and its
+        // remembered level could not be restored.
+        const preserved = new Map();
+        const preserveModel = (key) => {
+          let option = preserved.get(key);
+          if (!option) {
+            option = el("option");
+            preserved.set(key, option);
+            modelSelect.prepend(option);
+          }
+          option.value = key;
+          option.textContent = `${key.split("\u0000").join("/")}（マスタ外）`;
+          return option;
+        };
+        if (savedKey && !index.has(savedKey)) preserveModel(savedKey);
+
         const thinkingSelect = el("select");
         thinkingSelect.setAttribute("aria-label", `${role} thinking`);
 
@@ -638,14 +662,7 @@
             return;
           }
           if (!index.has(key)) {
-            let preserved = modelSelect.querySelector('option[data-preserved="1"]');
-            if (!preserved) {
-              preserved = el("option");
-              preserved.dataset.preserved = "1";
-              modelSelect.prepend(preserved);
-            }
-            preserved.value = key;
-            preserved.textContent = `${key.split("\u0000").join("/")}（マスタ外）`;
+            preserveModel(key);
           }
           modelSelect.value = key;
           fillThinking(thinkingSelect, levelsFor(index.get(key)), thinking);
@@ -795,7 +812,7 @@
           widget =
             harness === "claude"
               ? claudeFields(role, spec, emit)
-              : piFields(role, index, spec, emit, (draft.levels[role] ||= new Map()));
+              : piFields(role, index, spec, emit, (draft.levels[role] ||= new Map()), draft.saved[role] || "");
           controls.append(...widget.nodes);
           widget.setDisabled(disabled);
         }
