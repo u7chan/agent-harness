@@ -34,21 +34,22 @@ Commands used by the harnesses and by this repository's documented procedures:
 
 | Command | Used for | Required by |
 | --- | --- | --- |
-| GNU Bash | running every harness script (`#!/usr/bin/env bash` with `set -euo pipefail`); the gh attachment path handles Bash 3.2 empty arrays without requiring Bash 5; developer checks may need newer Bash | every scripted harness (gh, playwright, pr-evidence, review) |
+| GNU Bash | running every harness script (`#!/usr/bin/env bash` with `set -euo pipefail`); the gh attachment path handles Bash 3.2 empty arrays without requiring Bash 5; developer checks may need newer Bash | every scripted harness (gh, playwright, review) |
 | git | fetching, gating, exporting, and switching the served revision; the merge checks | the distribution command in `scripts/skill-distribution/` and the procedures in `_docs/skill-distribution.md` |
-| jq | JSON parsing and validation | the gh, pr-evidence, and review harness scripts, the skill manifest check, and the distribution command |
-| gh CLI | GitHub API access (`gh api`, `gh auth status`) | the gh skill dispatcher; version 2.99.0 or later for attachments |
+| jq | JSON parsing and validation | the gh and review harness scripts, the skill manifest check, and the distribution command |
+| gh CLI | GitHub API access (`gh api`, `gh auth status`) | the gh skill dispatcher and the pr-evidence skill; version 2.99.0 or later for attachments |
 | pi | removing a legacy package registration (`pi remove`, `pi list`) | the steps in [_docs/skill-distribution.md](_docs/skill-distribution.md); the distribution command never calls it |
 | python3 | the review skill's recheck harness (`review/scripts/recheck-state.sh`) | the review skill |
-| playwright-cli | browser automation for the playwright skill through its `scripts/pw.sh` wrapper (installed separately, e.g. `npm install -g @playwright/cli`; `PW_BIN` can point at an equivalent binary such as `npx @playwright/cli`) | the playwright and pr-evidence skills |
+| playwright-cli | browser automation for the playwright skill through its `scripts/pw.sh` wrapper (installed separately, e.g. `npm install -g @playwright/cli`; `PW_BIN` can point at an equivalent binary such as `npx @playwright/cli`) | the playwright skill; the pr-evidence skill calls `playwright-cli` directly |
 | GNU coreutils and text tools (`stat -c%s`, `sort -V`, `mktemp -p`, GNU `grep -P`, `sed`, `head`, `cat`, `sleep`, `unlink`, `ln`, ...) | shared plumbing across scripts; GNU tools must be available under the unprefixed command names within the harness process; the distribution command creates and removes the per-skill links with `ln -s` and `unlink`, and the Uninstall block below removes them with `unlink` | every scripted harness |
 
 `curl` is not a dependency: no script in this repository invokes it. The gh dispatcher talks to the GitHub API through the gh CLI, and the only `curl` occurrence in harness code is a retry-classification pattern in `gh/scripts/common/http.sh` that matches gh CLI error text.
 
 [explain-video](explain-video/SKILL.md#prerequisites) additionally requires
 Node.js, FFmpeg/ffprobe, the Playwright/Chromium environment, and fonts covering
-the caption language. FFmpeg remains optional for other workflows; it is not a
-repository-wide prerequisite.
+the caption language. FFmpeg remains optional for other workflows, such as
+converting a recording to GIF in pr-evidence; it is not a repository-wide
+prerequisite.
 
 ## Install
 
