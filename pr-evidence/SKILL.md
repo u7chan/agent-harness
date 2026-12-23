@@ -1,33 +1,40 @@
 ---
 name: pr-evidence
-description: >-
-  Attach UI evidence (screenshots with the changed area marked) to a GitHub pull request body.
-  Use when the user or the repository's instructions ask for evidence or screenshots on a PR,
-  such as "エビデンス付きで PR 作って" or "この PR に画面を貼って". Requires the playwright and gh skills.
+description: PR 本文に UI の変更前後のスクリーンショットや動画を載せる。「エビデンス付きで PR 作って」「この PR に画面を貼って」と頼まれたときや、リポジトリの指示で画面の証跡を求められたときに使う。
 ---
 
-# PR evidence
+# PR エビデンス
 
-Show a UI change in the pull request body. This skill decides what to capture and how it appears there. Browser operation belongs to [playwright](../playwright/SKILL.md); GitHub writes and attachment rules belong to [gh](../gh/SKILL.md).
+ブラウザ操作は `playwright-cli`、GitHub への書き込みは `gh`（2.99.0 以降）で行う。
 
-## What to capture
+## 撮る
 
-- The surfaces the diff changes, before and after, in as few images as possible. A new screen has only an after image.
-- Capture both sides at the same viewport size. The repository's instructions decide the target device, the environment to run, and the data that may appear on screen.
-- Take the before image from the base revision without touching the user's working tree (for example in a temporary git worktree). When that is not practical, publish the after images and say why in the body.
-- Use a video only for a claim that depends on time, such as an animation or a drag.
+- 差分で変わった画面だけを、変更前後とも同じ画面サイズで、最少の枚数にする。新規画面は変更後だけでよい。
+- 変更前は、一時的な git worktree で base を動かして撮る。難しければ変更後だけ載せ、理由を本文に書く。
+- 変更箇所を枠で囲む。変更前は赤 `#d6262b`、変更後は緑 `#1a8a3a`。`e5` は直前の `snapshot` の ref に置き換える。
 
-## Capture
+  ```bash
+  playwright-cli eval "el => { el.style.outline = '3px dashed #1a8a3a'; el.style.outlineOffset = '4px' }" e5
+  playwright-cli screenshot --filename=<tmp>/after.png
+  ```
 
-Mark the changed area with `scripts/mark.sh` and follow [Marked screenshots](references/capture.md). Keep every file in a temporary directory outside the repository, never commit it, and open each image before publishing.
+- 動画は、アニメーションやドラッグなど動きが要点のときだけ撮る。webm のまま添付できる。GIF が必要なら変換する。
 
-## Put it in the body
+  ```bash
+  ffmpeg -i <tmp>/in.webm -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" <tmp>/out.gif
+  ```
 
-- Keep one `## UI Evidence` section in the PR body. Never post evidence as a PR comment.
-- Put a before/after pair side by side in a table of at most two columns, with alt text that says what each image shows.
-- Reference each file by its absolute path and pass the same literal path in the `attachments` of `pr.create` or `pr.update`. Do not attach a file the body does not reference.
-- To update an existing PR, read the body first and change only the evidence section.
+- ファイルは `mktemp -d` で作ったリポジトリ外の `<tmp>` に置き、コミットしない。1 ファイル 10MB までにする。
+- 載せる前に必ず開き、枠の位置と、個人情報やトークンが写っていないことを確かめる。
 
-## Check
+## 載せる
 
-Read the PR back with `pr.read`: the images are referenced by uploaded URLs and no local path remains. Treat an `unknown_outcome` as unknown, not as success.
+- PR 本文の `## UI Evidence` に 1 か所だけ置く。PR コメントには貼らない。
+- 変更前後は 2 列の表に並べ、`![何の画面か](<tmp>/after.png)` のように絶対パスで参照する。同じパスを `--attach` に渡すと、アップロード先の URL に置き換わる。
+- 既存の PR は本文を読んでから、この節だけを書き換える。新規なら `gh pr create` に同じ指定をする。
+
+  ```bash
+  gh pr edit <番号> --body-file <tmp>/body.md --attach <tmp>/before.png --attach <tmp>/after.png
+  ```
+
+- 最後に `gh pr view <番号> --json body` で読み直し、画像が URL になり、ローカルパスが残っていないことを確かめる。失敗や結果不明を成功として扱わない。

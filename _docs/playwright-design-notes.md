@@ -29,7 +29,7 @@
 | 障害復旧ガード | `is not open` には `open` 再実行を案内し `recover`（`kill-all`）へ誘導しない | `close-all` / `kill-all` を並列紹介（誤爆防止の機械的ガードなし） |
 | 上流追従・機能網羅 | 手動同期のため遅延あり（欠落・旧構文が散見） | bot が週次レベルで CLI 本体と自動同期し最新機能を網羅 |
 | 権限承認・OS 対応 | POSIX Bash 前提、インストール先依存の絶対パス呼び出し | `allowed-tools: Bash(playwright-cli:*) ...` を宣言。Windows (`cmd.exe` / PowerShell) もカバー |
-| リポ内ポリシー整合 | `AGENTS.md`（PR コメント禁止）と整合。`pr-evidence` / `explain-video` / `slide-support` が `pw.sh` を前提とする | `gh pr comment ... --attach` を推奨しており本リポの運用規約と衝突 |
+| リポ内ポリシー整合 | `AGENTS.md`（PR コメント禁止）と整合。`explain-video` / `slide-support` が `pw.sh` を前提とする（`pr-evidence` は `playwright-cli` を直接使う） | `gh pr comment ... --attach` を推奨しており本リポの運用規約と衝突 |
 
 ## フロンティアモデル視点の評価
 
@@ -48,7 +48,7 @@
 
 1. **リポジトリ汚染と機密漏洩の防止**: 公式 `SKILL.md` には `PLAYWRIGHT_MCP_OUTPUT_DIR` 隔離の記載がなく、放っておくと `.playwright-cli/` がリポジトリ直下に生成される。`pw.sh` はワークスペース外のプライベートディレクトリ（`700` / `600`）へ隔離する。
 2. **環境改変の禁止**: 公式は未導入時に `npm install -g` を指示するが、ハーネス版は環境変更をスキル責務外として遮断する。
-3. **本リポ内スキル・規約との整合**: `pr-evidence/scripts/mark.sh` は `../../playwright/scripts/pw.sh` を直接呼び出し、`explain-video` も `pw.sh` を前提にしている。また公式の `gh pr comment --attach` 案内は `AGENTS.md` の「PR コメントにエビデンスを貼らない」規約と衝突する。
+3. **本リポ内スキル・規約との整合**: `explain-video` は `pw.sh` を前提にしている（`pr-evidence` は `playwright-cli` を直接使う）。また公式の `gh pr comment --attach` 案内は `AGENTS.md` の「PR コメントにエビデンスを貼らない」規約と衝突する。
 4. **現行 CLI（例: ローカル導入の `0.1.24`）での往復削減**: 差分スナップショットを持たないバージョンや初回遷移では、`pw.sh` のインライン展開がフロンティアモデルでもレイテンシ・ターン数を削減する。
 
 ## 非フロンティアモデル（軽量・中堅・旧世代）視点の評価
@@ -117,5 +117,5 @@
 - ラッパースクリプト: [../playwright/scripts/pw.sh](../playwright/scripts/pw.sh)
 - コマンドリファレンス: [../playwright/references/commands.md](../playwright/references/commands.md)
 - モックテスト: [../playwright/tests/run.sh](../playwright/tests/run.sh)
-- 依存スキル実装: [../pr-evidence/scripts/mark.sh](../pr-evidence/scripts/mark.sh) / [../explain-video/references/rendering.md](../explain-video/references/rendering.md)
+- 依存スキル実装: [../explain-video/references/rendering.md](../explain-video/references/rendering.md)
 - リポジトリ設計・規約: [architecture.md](architecture.md) / [../AGENTS.md](../AGENTS.md)
