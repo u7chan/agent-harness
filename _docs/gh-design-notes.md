@@ -25,7 +25,7 @@
 | 権限・安全境界 | allowlist すると `gh pr merge` / `gh api -X DELETE` / `gh auth token` 等まで通りやすい | `gh.sh` 1 本の allow で固定カタログ外（`merge`・任意 API・GHE・トークン取得）を物理遮断。ただし `grant` 自体は呼び出し側モデルの自己申告 |
 | GraphQL 操作 | 一級サブコマンドがない領域は都度クエリとページネーションを手書き | `review-threads.{read,resolve,unresolve}`・`issue.dependencies.*`・`issue.subissues.*` を構造化アクション化 |
 | 冪等性・出力保護 | 呼び出し側の工夫次第（巨大 `gh pr diff` の直接出力や二重 PR 作成の余地） | `pr.create` の既存 PR 検出（`already_applied`）、`pr.diff.read` のファイル退避、`pr.files.read` の 20 KB 境界分割、`sanitize_diag` によるトークンマスク |
-| 下流スキル連携 | 出力形式がコマンドごとに異なりスクリプト連携が不安定 | 全アクションが統一 JSON エンベロープを返却。`review` / `pr-evidence` / `human-brief` の機械契約の土台になる |
+| 下流スキル連携 | 出力形式がコマンドごとに異なりスクリプト連携が不安定 | 全アクションが統一 JSON エンベロープを返却。`review` / `human-brief` の機械契約の土台になる（`pr-evidence` は `gh` CLI を直接使う） |
 
 ## フロンティアモデル視点の評価
 
@@ -45,7 +45,7 @@
 2. **素の `gh` にサブコマンドがない GraphQL 系の複雑操作**
    `review-threads.read`（508 行の全ページネーション＋単一スレッド絞り込み＋`isResolved` / `outdated` 統一）、`review-threads.resolve`、`issue.dependencies`、`issue.subissues` は、フロンティアモデルでも都度手書きすると漏れやミスが起きる領域であり、ハーネス化の恩恵が大きい。
 3. **冪等性・秘匿性・下流スキルとの機械契約**
-   `pr.create` の既存 PR 検出（`already_applied`）、`sanitize_diag` による PAT / `Authorization` ヘッダ自動マスク、`pr.diff.read` の自動ファイル退避、そして `review` / `pr-evidence` / `human-brief` と噛み合う統一 JSON エンベロープ契約は、素の `gh` だけでは安定再現しにくい。
+   `pr.create` の既存 PR 検出（`already_applied`）、`sanitize_diag` による PAT / `Authorization` ヘッダ自動マスク、`pr.diff.read` の自動ファイル退避、そして `review` / `human-brief` と噛み合う統一 JSON エンベロープ契約は、素の `gh` だけでは安定再現しにくい。
 
 ## 非フロンティアモデル（軽量・中堅・旧世代）視点の評価
 
@@ -90,7 +90,7 @@
 
 ### 方針 A: 「自律・無人運用の安全弁＋下流スキル基盤」として磨く
 
-`review` / `pr-evidence` / 無人エージェント運用を維持する場合の優先改善:
+`review` / 無人エージェント運用を維持する場合の優先改善:
 
 1. **実務の穴を塞ぐ**: `workflow-runs.list` に `id` を追加し、失敗ジョブのログをサイズ制限付きで読むアクション（`gh run view --log-failed` 相当）を追加する。
 2. **共通基盤の歪みを直す**: `review-threads.{read,resolve,unresolve}.sh` の独自 `call_graphql()` 上書きを解消して `common/http.sh` へ統一し、`comments.read` / `review-comments.read` / `review-threads.read` 等にも `bounded_read_output` を展開する。
